@@ -14,6 +14,8 @@
 
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# An additional CUDA permission for copyright interests controlled by Kai Dröge
+# is set out in CUDA-EXCEPTION.txt.
 
 import argparse
 import datetime
@@ -58,6 +60,7 @@ from i18n import t
 from PIL import Image
 
 from . import audio, exception, transcription, utils
+from .config import load_config
 from .CTkToolTips import CTkToolTip
 from .inference import (
     DiarizationRequest,
@@ -213,13 +216,12 @@ if not os.path.exists(config_dir):
 
 config_file = os.path.join(config_dir, 'config.yml')
 
-try:
-    with open(config_file, 'r') as file:
-        config = yaml.safe_load(file)
-        if not config:
-            raise # config file is empty (None)        
-except: # seems we run it for the first time and there is no config file
-    config = {}
+config_result = load_config(config_file)
+config = config_result.config
+config_error = config_result.error
+_config_can_save = not (config_error is not None and config_result.backup_path is None)
+if config_error:
+    logger.warning(config_error)
     
 def get_config(key: str, default) -> str:
     """ Get a config value, set it if it doesn't exist """
@@ -303,8 +305,10 @@ OUTPUT_FILETYPES = {
 }
 
 def save_config():
-    with open(config_file, 'w') as file:
-        yaml.safe_dump(config, file)
+    if not _config_can_save:
+        return
+    with open(config_file, 'w', encoding='utf-8') as file:
+        yaml.safe_dump(config, file, allow_unicode=True)
 
 save_config()
 
@@ -1394,6 +1398,8 @@ class App(ctk.CTk):
         self.log(t('welcome_credits', v=app_version, y=app_year))
         self.logn('https://github.com/kaixxx/noScribe', link='https://github.com/kaixxx/noScribe#readme')
         self.logn(t('welcome_instructions'))
+        if config_error:
+            self.logn(config_error, 'error')
         for error in self.remote_backend_profile_errors:
             self.logn(
                 f"Could not load remote backend profile {error.path.name!r}: "
@@ -2521,6 +2527,14 @@ class App(ctk.CTk):
                 popenargs = [sys.executable, program]
             if file != '':
                 popenargs.append(file)
+            if platform.system() == "Linux" and hasattr(sys, "_MEIPASS"):
+                env = os.environ.copy()
+                original = env.get("LD_LIBRARY_PATH_ORIG")
+                if original is None:
+                    env.pop("LD_LIBRARY_PATH", None)
+                else:
+                    env["LD_LIBRARY_PATH"] = original
+                kwargs["env"] = env
             Popen(popenargs, **kwargs)
         else:
             self.logn(t('err_noScribeEdit_not_found'), 'error')
