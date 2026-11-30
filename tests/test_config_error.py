@@ -1,9 +1,11 @@
 """Regression tests for unreadable or non-mapping config.yml files (#358)."""
 
+import locale
 import os
 import subprocess
 import sys
 import textwrap
+from codecs import BOM_UTF8
 from pathlib import Path
 
 import pytest
@@ -11,16 +13,32 @@ import pytest
 from noScribe.config import load_config
 
 
-def test_load_config_valid_mapping(tmp_path):
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "cp1252"])
+def test_load_config_valid_mapping(tmp_path, monkeypatch, encoding):
+    monkeypatch.setattr(locale, "getencoding", lambda: "cp1252")
     cfg = tmp_path / "config.yml"
-    cfg.write_text("locale: de\nthreads: 6\n", encoding="utf-8")
+    cfg.write_text("locale: de\nlast_language: Español\n", encoding=encoding)
 
     result = load_config(cfg)
 
-    assert result.config == {"locale": "de", "threads": 6}
+    assert result.config == {"locale": "de", "last_language": "Español"}
     assert result.error is None
     assert result.backup_path is None
     assert cfg.exists()
+
+
+def test_load_config_invalid_utf8_with_bom_backs_up_original(tmp_path, monkeypatch):
+    monkeypatch.setattr(locale, "getencoding", lambda: "cp1252")
+    cfg = tmp_path / "config.yml"
+    raw = BOM_UTF8 + "last_language: Español\n".encode("cp1252")
+    cfg.write_bytes(raw)
+
+    result = load_config(cfg)
+
+    assert result.config == {}
+    assert result.error is not None
+    assert result.backup_path == tmp_path / "config.yml.broken"
+    assert result.backup_path.read_bytes() == raw
 
 
 def test_load_config_missing_and_empty(tmp_path):
@@ -120,6 +138,30 @@ def test_load_config_backup_failure_leaves_file_untouched(tmp_path, monkeypatch)
     assert "could not back it up" in result.error
 
 
+def test_load_config_backup_path_permission_error_leaves_file_untouched(tmp_path, monkeypatch):
+    cfg = tmp_path / "config.yml"
+    broken_content = "auto_save: 'False\n"
+    cfg.write_text(broken_content, encoding="utf-8")
+    backup = tmp_path / "config.yml.broken"
+    exists = Path.exists
+
+    def _deny_backup_check(path, *args, **kwargs):
+        if path == backup:
+            raise PermissionError("backup path inaccessible")
+        return exists(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "exists", _deny_backup_check)
+        result = load_config(cfg)
+
+    assert result.config == {}
+    assert result.backup_path is None
+    assert cfg.read_text(encoding="utf-8") == broken_content
+    assert not backup.exists()
+    assert result.error is not None
+    assert "could not back it up" in result.error
+
+
 def _run_main_import(
     tmp_path: Path, config_text: str, *, fail_backup: bool = False
 ) -> subprocess.CompletedProcess:
@@ -204,6 +246,7 @@ def _run_main_import(
 @pytest.mark.parametrize("bad_text", [
     "locale: de\nthreads: 6\nauto_save: 'False\n",
     "auto_save False\n",
+    "locale: de\nlast_language: 2026-02-30\n",
 ])
 def test_startup_preserves_broken_config_and_warns(tmp_path, bad_text):
     result = _run_main_import(tmp_path, bad_text)

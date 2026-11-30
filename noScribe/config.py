@@ -1,6 +1,8 @@
 """Load user configuration from config.yml without losing hand-edited settings."""
 
+from codecs import BOM_UTF8
 from dataclasses import dataclass
+import locale
 import os
 from pathlib import Path
 
@@ -20,10 +22,10 @@ def _backup_broken_config(path: Path) -> Path | None:
     """Rename an unreadable config file so the user's edits are preserved."""
     candidate = path.with_name(f"{path.name}.broken")
     suffix = 1
-    while candidate.exists() or candidate.is_symlink():
-        candidate = path.with_name(f"{path.name}.broken.{suffix}")
-        suffix += 1
     try:
+        while candidate.exists() or candidate.is_symlink():
+            candidate = path.with_name(f"{path.name}.broken.{suffix}")
+            suffix += 1
         os.replace(path, candidate)
         return candidate
     except OSError:
@@ -70,13 +72,20 @@ def load_config(config_file: str | Path) -> ConfigLoadResult:
     """Load config.yml, backing up unreadable or non-mapping files on error."""
     path = Path(config_file)
     try:
-        with path.open("r", encoding="utf-8-sig") as stream:
-            loaded = yaml.safe_load(stream)
+        raw = path.read_bytes()
+        try:
+            content = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            if raw.startswith(BOM_UTF8):
+                raise
+            # Older releases opened configs using the system's text encoding.
+            content = raw.decode(locale.getencoding())
+        loaded = yaml.safe_load(content)
     except FileNotFoundError:
         return ConfigLoadResult(config={})
     except yaml.YAMLError as error:
         return _broken_config_result(path, _format_yaml_error(error))
-    except (OSError, UnicodeError) as error:
+    except (OSError, ValueError) as error:
         return _broken_config_result(path, str(error))
 
     if loaded is None:
