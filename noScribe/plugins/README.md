@@ -208,7 +208,9 @@ selected recording range to lossless 16 kHz mono FLAC. The driver refuses other
 file extensions, preventing the existing WAV working file or an original
 video from being uploaded accidentally. When a selected remote profile also
 offers diarization, noScribe automatically uses that profile's diarization
-model; otherwise it falls back to local Pyannote.
+model, choosing among several by `diarization_engine` in `config.yml` (`auto`
+prefers Nemotron, except for a fixed number of speakers); otherwise it falls
+back to a local diarization plugin.
 
 ### Development dummy server
 
@@ -306,6 +308,12 @@ The bundled plugins document their extensions here:
   and `embeddings`, one vector (or `None` where the span could not be
   embedded) per span, in the same order, from the same embedding model as the
   centroids. The desktop's voice check uses both.
+- `local-nemotron`, result: `probabilities`, the model's per-frame speaker
+  probabilities as `{"float16_base64", "shape": [rows, columns], "columns":
+  [label, ...], "frame_s"}`: rows of float16, one per `frame_s` seconds of the
+  supplied audio, one column per speaker channel, `columns` naming each
+  channel with the label the segments use. About 7.7 MB per hour of audio.
+  The desktop's voice check reads them instead of embedding voices.
 
 Queued HTTP tasks carry request extensions and optional externally computed
 diarization under `options`. A preceding server diarization takes precedence
