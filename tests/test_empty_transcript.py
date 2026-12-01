@@ -268,11 +268,11 @@ def test_nemotron_workflow_writes_selected_passages_once(app, tmp_path, monkeypa
         ))
         callbacks['on_diarization_result'](diarization)
         words = (
-            TranscriptionWord(' Hello', 0.1, 0.9),
-            TranscriptionWord(' Yes', 1.1, 1.53),
-            TranscriptionWord(' continue', 1.8, 2.5),
+            TranscriptionWord(' Hello.', 0.1, 0.9),
+            TranscriptionWord(' Yes.', 1.1, 1.53),
+            TranscriptionWord(' Continue.', 1.8, 2.5),
         )
-        callbacks['on_transcription_segment'](TranscriptionSegment(0.1, 2.5, ' Hello Yes continue', words))
+        callbacks['on_transcription_segment'](TranscriptionSegment(0.1, 2.5, ' Hello. Yes. Continue.', words))
         return InferenceWorkflowResult(transcription_info=TranscriptionInfo(duration=3))
 
     monkeypatch.setattr(app.inference_backend, 'run_workflow', run_workflow)
@@ -286,10 +286,10 @@ def test_nemotron_workflow_writes_selected_passages_once(app, tmp_path, monkeypa
 
     assert job.status == m.JobStatus.FINISHED, job.error_message
     transcript = Path(job.transcript_file).read_text(encoding='utf-8')
-    assert transcript.count(' Yes</a>') == 1
-    assert ('//S01: Yes' in transcript) is overlapping
-    assert ('S01: Yes' in transcript)
-    assert 'continue' in transcript
+    assert transcript.count(' Yes.</a>') == 1
+    assert ('//S01: Yes.' in transcript) is overlapping
+    assert 'S01: Yes.' in transcript
+    assert 'Continue.' in transcript
 
 
 def test_default_diarization_does_not_select_pyannote_on_an_older_server(app, monkeypatch):

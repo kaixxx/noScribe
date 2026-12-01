@@ -72,4 +72,5 @@ truststore==0.10.5
 typer==0.29.3
 typing-extensions==4.16.0
 typing-inspection==0.4.5
+uniseg==0.10.1
 urllib3==2.8.0

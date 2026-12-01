@@ -14,7 +14,7 @@ def transcript(words):
 
 
 @pytest.mark.parametrize('period', ['.', ''])
-def test_speaker_changes_and_interjections_can_split_a_whisper_block(period):
+def test_speaker_changes_and_interjections_only_split_at_sentence_boundaries(period):
     segment = transcript([
         (' Eine', 19000, 20200), (' Zeit', 20660, 21160), ('-Stimme', 21160, 21500),
         (' aus', 21500, 21940), (' Berlin', 21940, 22360),
@@ -39,6 +39,12 @@ def test_speaker_changes_and_interjections_can_split_a_whisper_block(period):
         EXTENSION_KEY: {'probabilities': encode_probabilities(probabilities, ['S00', 'S01'])},
     })
     passages = NemotronSegmentation(result).passages(segment)
+    if not period:
+        [passage] = passages
+        assert passage.segment is segment
+        assert (passage.label, passage.overlapping) == ('S00', False)
+        return
+
     assert [(p.label, p.overlapping) for p in passages] == [
         ('S00', False), ('S01', True), ('S00', False), ('S01', True),
         ('S00', False), ('S01', False), ('S00', False),
@@ -88,10 +94,10 @@ def test_no_word_times_falls_back_to_the_original_segment():
     assert passage.segment is segment
 
 
-def test_speaker_change_uses_whisper_boundaries_in_text_without_spaces():
-    segment = transcript([('はい', 100, 550), ('そう', 600, 900),
-                          ('です', 900, 1100)])
+def test_sentence_boundaries_align_to_whisper_words_in_text_without_spaces():
+    segment = transcript([('はい。', 100, 550), ('そう', 600, 900),
+                          ('です。', 900, 1100)])
     result = DiarizationResult((DiarizationSegment(0, 550, 'S00'),
                                 DiarizationSegment(600, 1200, 'S01')))
     passages = NemotronSegmentation(result).passages(segment)
-    assert [(p.segment.text, p.label) for p in passages] == [('はい', 'S00'), ('そうです', 'S01')]
+    assert [(p.segment.text, p.label) for p in passages] == [('はい。', 'S00'), ('そうです。', 'S01')]

@@ -17,3 +17,4 @@ soundfile
 uvicorn>=0.30,<1
 librosa>=0.11
 transformers>=5.18
+uniseg==0.10.1
