@@ -136,7 +136,7 @@ def _profile(url, **overrides):
 
 @contextmanager
 def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
-                     evidence=((0.9,),)):
+                     evidence=((0.9,),), job_error=None):
     received = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -214,6 +214,8 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                 },
                 {"type": "result", "ok": True},
             ]
+            if job_error is not None:
+                events = [{"type": "result", "ok": False, "error": job_error}]
             if retry:
                 events[1:1] = [
                     {"type": "segment", "task_index": 1, "operation": "transcription",
@@ -468,6 +470,29 @@ def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(tmp_path):
     assert any(event.get("message_id") == "server_queue_wait" for event in events)
     message_ids = [event.get("message_id") for event in events]
     assert message_ids.index("server_queue_wait") < message_ids.index("streaming_audio")
+
+
+def test_remote_workflow_failure_is_reported_as_a_job_error(tmp_path):
+    import pytest
+
+    audio_path = tmp_path / "audio.flac"
+    audio_path.write_bytes(b"fLaC-workflow-audio")
+    request = InferenceWorkflowRequest(
+        str(audio_path),
+        diarization=DiarizationRequest(
+            str(audio_path), ModelRef("ifs-server", "local-pyannote/default")
+        ),
+    )
+    with _workflow_server(job_error="server_job_failed") as (url, _):
+        plugin = RemoteHttpPlugin(_profile(url))
+        try:
+            with pytest.raises(InferenceWorkerError, match="^server_job_failed$") as caught:
+                plugin.run_workflow(request)
+        finally:
+            plugin.close()
+
+    assert caught.value.user_message_id == "err_remote_backend_job"
+    assert caught.value.user_message_params == {"name": "IfS-Server"}
 
 
 def test_remote_registration_skips_disabled_and_isolates_unknown_drivers():

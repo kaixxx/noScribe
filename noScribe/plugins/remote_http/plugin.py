@@ -659,12 +659,13 @@ class RemoteHttpPlugin:
     def _job_headers(self, token: str) -> dict[str, str]:
         return {**self._headers(), "X-noScribe-Job-Token": token}
 
-    @staticmethod
-    def _require_success(event: dict, fallback: str) -> dict:
+    def _require_success(self, event: dict, fallback: str) -> dict:
         if not event.get("ok"):
             raise InferenceWorkerError(
                 str(event.get("error") or fallback),
                 event.get("trace"),
+                user_message_id="err_remote_backend_job",
+                user_message_params={"name": self.profile.name},
             )
         return event
 
