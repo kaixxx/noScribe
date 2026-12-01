@@ -52,6 +52,34 @@ def test_speaker_changes_and_interjections_can_split_a_whisper_block(period):
     assert tuple(word for p in passages for word in p.segment.words) == segment.words
 
 
+@pytest.mark.parametrize(('words', 'turn_start', 'turn_end', 'next_start', 'next_end'), [
+    ([(' Es', 3590, 3730), (' klingt', 3730, 3950), (' wunderbar.', 3950, 4410)],
+     3600, 4850, 4670, 6990),
+    ([(' Das', 7230, 7430), (' ist', 7430, 7570), (' ganz', 7570, 7730), (' fein.', 7730, 7970)],
+     7250, 8240, 8050, 9270),
+])
+def test_whole_whisper_segment_can_be_an_interjection(words, turn_start, turn_end, next_start, next_end):
+    turns = (DiarizationSegment(60, 9520, 'S00'), DiarizationSegment(turn_start, turn_end, 'S01'))
+    probabilities = np.zeros((1000, 2), dtype='float32')
+    probabilities[6:952, 0] = .99
+    probabilities[turn_start // 10:turn_end // 10, 1] = .97
+    result = DiarizationResult(turns, {
+        EXTENSION_KEY: {'probabilities': encode_probabilities(probabilities, ['S00', 'S01'])},
+    })
+    segmentation = NemotronSegmentation(result)
+    segment = transcript(words)
+    [aside] = segmentation.passages(segment)
+    assert (aside.label, aside.overlapping) == ('S01', True)
+    assert aside.segment is segment
+
+    next_segment = transcript([
+        (' Und', next_start, next_start + 250), (' weiter.', next_start + 250, next_end),
+    ])
+    [continuation] = segmentation.passages(next_segment)
+    assert (continuation.label, continuation.overlapping) == ('S00', False)
+    assert continuation.segment is next_segment
+
+
 def test_no_word_times_falls_back_to_the_original_segment():
     segment = TranscriptionSegment(0, 3, 'テストです。')
     result = DiarizationResult((DiarizationSegment(0, 3000, 'SPEAKER_00'),))

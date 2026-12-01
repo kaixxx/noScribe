@@ -12,6 +12,7 @@ from .worker import EXTENSION_KEY, decode_probabilities
 ALIGNMENT_MS = 300
 CONTEXT_MS = 250
 MIN_TURN_MS = 100
+MIN_TURN_COVERAGE = 0.8
 MIN_INTERJECTION_FIT = 0.60
 MIN_ACTIVITY_RISE = 0.25
 WORD_JOINERS = ('-', '‐', '‑', "'", '’')
@@ -142,7 +143,8 @@ class NemotronSegmentation:
         scores = [(inside, turn) for inside, turn in scores if inside]
         if not scores:
             return None
-        strong = [(inside, turn) for inside, turn in scores if inside >= 0.8 * (end - start)]
+        strong = [(inside, turn) for inside, turn in scores
+                  if inside >= MIN_TURN_COVERAGE * (end - start)]
         if strong:
             return min(strong, key=lambda pair: (pair[1].end_ms - pair[1].start_ms, -pair[0]))[1]
         inside, best = max(scores, key=lambda pair: pair[0])
@@ -153,6 +155,19 @@ class NemotronSegmentation:
             ))[1]
         return best
 
+    def _fits_interjection(self, turn, start, end):
+        union = max(end, turn.end_ms) - min(start, turn.start_ms)
+        if intersection(start, end, turn) < MIN_INTERJECTION_FIT * union:
+            return False
+        during = self.activity(turn.label, start, end)
+        left = min(start, turn.start_ms)
+        right = max(end, turn.end_ms)
+        neighbours = [score for score in (
+            self.activity(turn.label, left - CONTEXT_MS, left),
+            self.activity(turn.label, right, right + CONTEXT_MS),
+        ) if score is not None]
+        return during is None or not neighbours or during - max(neighbours) >= MIN_ACTIVITY_RISE
+
     def passages(self, segment):
         start, end = span(segment)
         turns = self.nearby(start - ALIGNMENT_MS, end + ALIGNMENT_MS)
@@ -160,7 +175,7 @@ class NemotronSegmentation:
         if words is None:
             turn = self.assignment(start, end, turns)
             overlap = (turn is not None
-                       and intersection(start, end, turn) >= 0.8 * (end - start)
+                       and intersection(start, end, turn) >= MIN_TURN_COVERAGE * (end - start)
                        and any(holds_floor(other, turn) for other in turns))
             return [Passage(segment, turn.label if turn else '', overlap)]
 
@@ -189,17 +204,7 @@ class NemotronSegmentation:
             if first is None or last is None or first >= last:
                 continue
             left, right = words.starts[first], words.ends[last - 1]
-            union = max(right, turn.end_ms) - min(left, turn.start_ms)
-            fit = intersection(left, right, turn) / union
-            if fit < MIN_INTERJECTION_FIT or any(first < cut < last for cut in cuts):
-                continue
-            during = self.activity(turn.label, left, right)
-            before = self.activity(turn.label, min(left, turn.start_ms) - CONTEXT_MS,
-                                   min(left, turn.start_ms))
-            after = self.activity(turn.label, max(right, turn.end_ms),
-                                  max(right, turn.end_ms) + CONTEXT_MS)
-            neighbours = [score for score in (before, after) if score is not None]
-            if during is not None and neighbours and during - max(neighbours) < MIN_ACTIVITY_RISE:
+            if any(first < cut < last for cut in cuts) or not self._fits_interjection(turn, left, right):
                 continue
             if intersection(left, right, holder) <= 0 or any(
                 first < stop and last > begin for begin, stop in asides
@@ -207,6 +212,15 @@ class NemotronSegmentation:
                 continue
             asides[first, last] = turn.label
             cuts.update((first, last))
+
+        # Whisper can already have isolated the interjection as a whole segment.
+        # In that case the existing boundaries need no nearby internal word cuts.
+        if len(cuts) == 2 and interjections:
+            turn = self.assignment(start, end, turns)
+            if (turn is not None and any(turn == aside for aside, _ in interjections)
+                    and intersection(start, end, turn) >= MIN_TURN_COVERAGE * (end - start)
+                    and self._fits_interjection(turn, start, end)):
+                return [Passage(segment, turn.label, overlapping=True)]
 
         result = []
         ordered = sorted(cuts)
