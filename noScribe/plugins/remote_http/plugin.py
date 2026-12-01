@@ -661,8 +661,13 @@ class RemoteHttpPlugin:
 
     def _require_success(self, event: dict, fallback: str) -> dict:
         if not event.get("ok"):
+            message = str(event.get("error") or fallback)
+            diagnostics = event.get("diagnostics")
+            if isinstance(diagnostics, dict) and diagnostics:
+                details = ", ".join(f"{key}={value}" for key, value in diagnostics.items())
+                message = f"{message} ({details})"
             raise InferenceWorkerError(
-                str(event.get("error") or fallback),
+                message,
                 event.get("trace"),
                 user_message_id="err_remote_backend_job",
                 user_message_params={"name": self.profile.name},

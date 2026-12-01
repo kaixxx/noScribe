@@ -4038,13 +4038,15 @@ class App(ctk.CTk):
         on_diarization=lambda _result: None,
     ):
         """Run diarization and transcription with one queued remote upload."""
+        engine = self._diarization_engine(job)
+        diarization_name = {'nemotron': 'Nemotron', 'pyannote': 'PyAnnote'}.get(engine, engine)
         language = None
         request = InferenceWorkflowRequest(
             audio_path=tmp_audio_file,
             diarization=DiarizationRequest(
                 audio_path=tmp_audio_file,
                 model=job.diarization_model,
-                num_speakers=None if self._diarization_engine(job) == 'nemotron' else job.num_speakers,
+                num_speakers=None if engine == 'nemotron' else job.num_speakers,
             ),
             transcription=TranscriptionRequest(
                 audio_path=tmp_audio_file,
@@ -4095,7 +4097,7 @@ class App(ctk.CTk):
             elif event_type == 'log':
                 message = str(event.get('msg') or '')
                 if operation == 'diarization':
-                    self.logn('PyAnnote ' + message, where='file')
+                    self.logn(f'{diarization_name}: {message}', where='file')
                 else:
                     self.logn(
                         message,

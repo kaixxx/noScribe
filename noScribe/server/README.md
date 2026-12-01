@@ -158,6 +158,9 @@ otherwise be swapped out by Linux.
 The server never logs request bodies, filenames, transcript text, tokens, or
 worker tracebacks. Uvicorn access logging is disabled by the supplied entry
 point. Apply the same rule to reverse-proxy and monitoring configuration.
+Failed jobs can report diagnostic metadata such as the exception type, worker
+stage, and device to the client. Exception messages and server tracebacks are
+omitted.
 
 ## Reverse proxy
 

@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..http_api_protocol import NOSCRIBE_HTTP_API_PROTOCOL_VERSION
+from ..worker_errors import WorkerError, WorkerRetryError
 from .config import ServerConfig
 from .jobs import (
     InvalidJobState,
@@ -32,6 +33,20 @@ from .storage import prepare_runtime_directory
 
 MAX_RESERVATION_JSON_BYTES = 64 * 1024
 _END = object()
+
+
+def _failure_details(error: Exception) -> dict:
+    """Report worker metadata without copying exception messages or tracebacks."""
+    if isinstance(error, WorkerRetryError):
+        error = error.cpu_error
+    if not isinstance(error, WorkerError):
+        return {"exception_type": type(error).__name__}
+    fields = ("exception_type", "stage", "device", "classification", "exitcode")
+    return {
+        field: getattr(error, field)
+        for field in fields
+        if getattr(error, field) is not None
+    }
 
 
 class WorkflowProcessor(Protocol):
@@ -186,18 +201,20 @@ class InferenceService:
             timer.daemon = True
             timer.start()
             error_code = None
+            diagnostics = None
             try:
                 self.scheduler.begin_processing(snapshot.job_id, token)
                 self.processor.process(
                     snapshot, audio_path, emit, cancel_event.is_set
                 )
-            except Exception:
+            except Exception as error:
                 if timed_out.is_set():
                     error_code = "job_timeout"
                 elif cancel_event.is_set():
                     error_code = "job_cancelled"
                 else:
                     error_code = "server_job_failed"
+                    diagnostics = _failure_details(error)
             finally:
                 timer.cancel()
                 # A timeout callback must finish before a new job can use the
@@ -205,8 +222,10 @@ class InferenceService:
                 timer.join()
                 try:
                     audio_path.unlink(missing_ok=True)
-                except OSError:
-                    error_code = 'server_job_failed'
+                except OSError as error:
+                    if error_code is None:
+                        error_code = "server_job_failed"
+                        diagnostics = {**_failure_details(error), "stage": "cleanup"}
                 with self._lock:
                     self._cancel_events.pop(snapshot.job_id, None)
                     if cancel_event.is_set():
@@ -217,8 +236,12 @@ class InferenceService:
                     else:
                         self.scheduler.complete(snapshot.job_id, token)
                 if not cancel_event.is_set():
-                    emit({"type": "result", "ok": not bool(error_code),
-                          **({"error": error_code} if error_code else {})})
+                    result = {"type": "result", "ok": error_code is None}
+                    if error_code is not None:
+                        result["error"] = error_code
+                    if diagnostics is not None:
+                        result["diagnostics"] = diagnostics
+                    emit(result)
                 else:
                     try:
                         events.put_nowait({"type": "result", "ok": False,

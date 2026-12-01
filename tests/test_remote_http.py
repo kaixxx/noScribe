@@ -4,6 +4,8 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
+
 from noScribe.http_api_protocol import NOSCRIBE_HTTP_API_PROTOCOL_VERSION
 from noScribe.inference import (
     DiarizationRequest,
@@ -136,7 +138,7 @@ def _profile(url, **overrides):
 
 @contextmanager
 def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
-                     evidence=((0.9,),), job_error=None):
+                     evidence=((0.9,),), failure=None):
     received = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -214,8 +216,8 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                 },
                 {"type": "result", "ok": True},
             ]
-            if job_error is not None:
-                events = [{"type": "result", "ok": False, "error": job_error}]
+            if failure is not None:
+                events = [{"type": "result", "ok": False, **failure}]
             if retry:
                 events[1:1] = [
                     {"type": "segment", "task_index": 1, "operation": "transcription",
@@ -472,9 +474,8 @@ def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(tmp_path):
     assert message_ids.index("server_queue_wait") < message_ids.index("streaming_audio")
 
 
-def test_remote_workflow_failure_is_reported_as_a_job_error(tmp_path):
-    import pytest
-
+@pytest.mark.parametrize("diagnostics", [None, {"stage": "preprocessing", "device": "cuda"}])
+def test_remote_workflow_failure_is_reported_as_a_job_error(tmp_path, diagnostics):
     audio_path = tmp_path / "audio.flac"
     audio_path.write_bytes(b"fLaC-workflow-audio")
     request = InferenceWorkflowRequest(
@@ -483,16 +484,23 @@ def test_remote_workflow_failure_is_reported_as_a_job_error(tmp_path):
             str(audio_path), ModelRef("ifs-server", "local-pyannote/default")
         ),
     )
-    with _workflow_server(job_error="server_job_failed") as (url, _):
+    failure = {"error": "server_job_failed"}
+    if diagnostics is not None:
+        failure["diagnostics"] = diagnostics
+    with _workflow_server(failure=failure) as (url, _):
         plugin = RemoteHttpPlugin(_profile(url))
         try:
-            with pytest.raises(InferenceWorkerError, match="^server_job_failed$") as caught:
+            with pytest.raises(InferenceWorkerError) as caught:
                 plugin.run_workflow(request)
         finally:
             plugin.close()
 
     assert caught.value.user_message_id == "err_remote_backend_job"
     assert caught.value.user_message_params == {"name": "IfS-Server"}
+    assert str(caught.value) == (
+        "server_job_failed (stage=preprocessing, device=cuda)"
+        if diagnostics else "server_job_failed"
+    )
 
 
 def test_remote_registration_skips_disabled_and_isolates_unknown_drivers():
@@ -550,7 +558,6 @@ def test_remote_retry_does_not_duplicate_segments_for_consumers_without_reset(tm
 
 
 def test_remote_rejects_servers_without_retry_reset_protocol():
-    import pytest
     with _workflow_server(api_version=1) as (url, received):
         with pytest.raises(InferenceWorkerError, match='protocol 1'):
             RemoteHttpPlugin(_profile(url))
@@ -576,7 +583,6 @@ def test_lines_arrive_as_soon_as_they_are_complete():
 def test_a_broken_stream_raises_what_requests_raises():
     """The plugin's handlers catch requests' errors, as iter_lines raised them:
     a connection dropped mid-stream must not escape as urllib3's own."""
-    import pytest
     import requests
     from urllib3.exceptions import DecodeError, ProtocolError, ReadTimeoutError, SSLError
 

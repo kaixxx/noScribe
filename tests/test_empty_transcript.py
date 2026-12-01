@@ -277,6 +277,7 @@ def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, mo
     def run_workflow(request, **callbacks):
         assert request.diarization.num_speakers is None
         assert request.transcription.language is None
+        callbacks['on_event']({'type': 'log', 'operation': 'diarization', 'msg': 'Using cuda'})
         callbacks['on_diarization_result'](diarization)
         callbacks['on_event']({
             'type': 'status', 'operation': 'transcription', 'message_id': 'language_detect',
@@ -307,6 +308,8 @@ def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, mo
     app.transcription_worker()
 
     assert job.status == m.JobStatus.FINISHED, job.error_message
+    if remote:
+        assert 'Nemotron: Using cuda' in app.logs
     transcript = Path(job.transcript_file).read_text(encoding='utf-8')
     assert 'S00: Am 30. November treffen wir uns.</a>' in transcript
     assert transcript.count(' Ja.</a>') == 1

@@ -10,6 +10,7 @@ from noScribe.server.api import MAX_RESERVATION_JSON_BYTES, create_app
 from noScribe.server.config import ServerConfig
 from noScribe.server.jobs import JobScheduler
 from noScribe.server.jobs import JobState, JobTask
+from noScribe.worker_errors import WorkerError
 import pytest
 
 
@@ -79,6 +80,41 @@ def test_api_reserves_before_upload_and_streams_without_retaining_audio(tmp_path
     assert events[-1] == {"type": "result", "ok": True}
     assert processor.calls[0][1] == payload
     assert list(tmp_path.iterdir()) == []
+
+
+def test_api_reports_failure_metadata_without_worker_messages(tmp_path, monkeypatch):
+    client, processor = _client(tmp_path)
+
+    def fail(*args):
+        raise WorkerError({
+            "error": "private filename and audio details",
+            "trace": "private filesystem traceback",
+            "exception_type": "builtins.MemoryError",
+            "stage": "preprocessing",
+            "device": "cuda",
+            "classification": "other",
+        })
+
+    monkeypatch.setattr(processor, "process", fail)
+    job, payload = _reserve(client)
+    response = client.post(
+        f"/v1/audio/jobs/{job['job_id']}/audio",
+        content=payload,
+        headers={
+            "Content-Type": "audio/flac",
+            "X-noScribe-Job-Token": job["job_token"],
+        },
+    )
+    assert response.status_code == 200
+    assert json.loads(response.text) == {
+        "type": "result", "ok": False, "error": "server_job_failed",
+        "diagnostics": {
+            "exception_type": "builtins.MemoryError",
+            "stage": "preprocessing",
+            "device": "cuda",
+            "classification": "other",
+        },
+    }
 
 
 def test_api_does_not_accept_upload_until_job_reaches_front(tmp_path):
