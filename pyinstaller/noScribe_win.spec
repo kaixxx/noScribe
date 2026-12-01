@@ -39,8 +39,8 @@ sys.path.insert(0, project_root)
 from noScribe.plugins.local_nemotron.assets import verify_model
 
 noScribe_datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
-noScribe_datas += collect_data_files('librosa', includes=['**/*.pyi'])
-noScribe_hiddenimports += collect_submodules('librosa')
+noScribe_hiddenimports.append('librosa')  # its PyInstaller hook collects the lazy modules
+noScribe_hiddenimports.append('scipy._cyutility')  # imported from SciPy's Cython extensions
 noScribe_hiddenimports += collect_submodules('transformers.models.nemotron3_diarization')
 noScribe_hiddenimports += collect_submodules('transformers.models.nemotron_asr_streaming')
 
@@ -55,7 +55,10 @@ noScribe_a = Analysis(
     runtime_hooks=[],
     # The inference server is deployed from source and is not part of the
     # desktop application bundle.
-    excludes=['noScribe.plugins.local_pyannote', 'noScribe.server', 'uvicorn'],
+    # Optional Torch extensions in a developer environment can otherwise
+    # trigger Transformers' vision or media imports in the frozen worker.
+    excludes=['noScribe.plugins.local_pyannote', 'noScribe.server', 'uvicorn',
+              'torchvision', 'torchaudio', 'torchcodec'],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
