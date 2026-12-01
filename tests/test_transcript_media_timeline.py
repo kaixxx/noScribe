@@ -1,4 +1,5 @@
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -43,9 +44,10 @@ def test_transcript_uses_actual_converted_media_position(
     ])
     if workflow and detection == "auto":
         job.transcription_model = ModelRef("test-server", "whisper")
-        job.diarization_model = ModelRef("test-server", "pyannote")
+        job.diarization_model = ModelRef("test-server", "nemotron")
         monkeypatch.setattr(m, "model_uses_remote_backend", lambda *args: True)
         monkeypatch.setattr(app.inference_backend, "supports_workflow", lambda *args: True)
+        monkeypatch.setattr(app.inference_backend, "get_model", lambda ref: SimpleNamespace(engine="nemotron"))
 
         def run_workflow(request, **callbacks):
             assert request.audio_path.endswith(".flac")

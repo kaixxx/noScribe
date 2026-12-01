@@ -242,7 +242,7 @@ def test_flac_validator_checks_codec_and_duration(tmp_path):
 
 def test_server_workers_use_plugin_defaults_without_settings_files(tmp_path):
     from noScribe.plugins.local_whisper.settings import WhisperWorkerSettings
-    from noScribe.plugins.local_pyannote.settings import PyannoteWorkerSettings
+    from noScribe.plugins.local_nemotron.settings import NemotronWorkerSettings
 
     model = tmp_path / "precise"
     model.mkdir()
@@ -254,7 +254,7 @@ def test_server_workers_use_plugin_defaults_without_settings_files(tmp_path):
     ))
 
     whisper_host = registry.get("local-whisper")._host
-    pyannote_host = registry.get("local-pyannote")._host
-    assert whisper_host is pyannote_host
+    nemotron = registry.get("local-nemotron")
+    assert whisper_host is nemotron._host
     assert whisper_host.whisper_settings == WhisperWorkerSettings()
-    assert pyannote_host.diarization_settings == PyannoteWorkerSettings()
+    assert nemotron.settings == NemotronWorkerSettings()

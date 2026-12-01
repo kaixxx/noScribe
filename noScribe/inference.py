@@ -42,6 +42,7 @@ def _never_cancel() -> bool:
 
 LOCAL_WHISPER_BACKEND = "local-whisper"
 LOCAL_DIARIZATION_BACKEND = "local-pyannote"
+LOCAL_NEMOTRON_BACKEND = "local-nemotron"
 
 
 @dataclass
@@ -50,7 +51,6 @@ class LocalWorkerSettings:
 
     cpu_threads: int = 4
     force_whisper_cpu: bool = False
-    force_diarization_cpu: bool = False
     vad_threshold: float = 0.5
 
 
@@ -198,7 +198,7 @@ class TranscriptionRequest:
 class DiarizationRequest:
     audio_path: str
     model: ModelRef = field(
-        default_factory=lambda: ModelRef(LOCAL_DIARIZATION_BACKEND, "default")
+        default_factory=lambda: ModelRef(LOCAL_NEMOTRON_BACKEND, "default")
     )
     num_speakers: Optional[int] = None
     extensions: dict = field(default_factory=dict)
@@ -275,10 +275,8 @@ class LocalInferenceBackend:
         settings: Optional[LocalWorkerSettings] = None,
         *,
         whisper_settings=None,
-        diarization_settings=None,
     ):
         from .plugins.local_whisper.settings import WhisperWorkerSettings
-        from .plugins.local_pyannote.settings import PyannoteWorkerSettings
 
         self._lock = threading.Lock()
         self._process = None
@@ -291,17 +289,11 @@ class LocalInferenceBackend:
             cpu_threads=self.settings.cpu_threads,
             vad_threshold=self.settings.vad_threshold,
         )
-        self.diarization_settings = diarization_settings or PyannoteWorkerSettings(
-            device="cpu" if self.settings.force_diarization_cpu else "auto",
-        )
 
     def force_cpu(self, component: str) -> None:
         if component == "whisper":
             self.settings.force_whisper_cpu = True
             self.whisper_settings.device = "cpu"
-        elif component == "pyannote":
-            self.settings.force_diarization_cpu = True
-            self.diarization_settings.device = "cpu"
         else:
             raise ValueError(f"Unknown inference component: {component}")
 
@@ -403,38 +395,28 @@ class LocalInferenceBackend:
 
         return TranscriptionInfo.from_mapping(info)
 
-    def diarize(
+    def run_diarization_worker(
         self,
-        request: DiarizationRequest,
+        entrypoint,
+        worker_args: dict,
         on_log: LogCallback = _ignore_log,
         on_progress: DiarizationProgressCallback = _ignore_diarization_progress,
         is_cancelled: CancelCallback = _never_cancel,
-        *,
-        device_override: str | None = None,
     ) -> DiarizationResult:
-        from .pyannote_mp_worker import pyannote_proc_entrypoint
+        """Run one diarization worker that speaks the local worker protocol.
 
-        if request.model.backend_id != LOCAL_DIARIZATION_BACKEND:
-            raise ValueError(
-                f"Backend {request.model.backend_id!r} cannot be handled locally."
-            )
-        worker_args = {
-            "audio_path": request.audio_path,
-            "num_speakers": request.num_speakers,
-            "device": device_override or self.diarization_settings.device,
-            "extensions": request.extensions,
-        }
+        Shared by every bundled diarization plugin."""
         self._cancel_event.clear()
         context = mp.get_context("spawn")
         result_queue = context.Queue()
         process = context.Process(
-            target=pyannote_proc_entrypoint,
+            target=entrypoint,
             args=(worker_args, result_queue),
         )
         process.start()
         self._set_active(process, result_queue)
         result = DiarizationResult()
-        worker_state = {'device': 'cpu' if worker_args['device'] == 'cpu' else None,
+        worker_state = {'device': 'cpu' if worker_args.get('device') == 'cpu' else None,
                         'stage': 'starting'}
 
         try:

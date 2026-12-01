@@ -66,6 +66,7 @@ from .inference import (
     InferenceWorkflowRequest,
     InferenceWorkerError,
     LOCAL_DIARIZATION_BACKEND,
+    LOCAL_NEMOTRON_BACKEND,
     LOCAL_WHISPER_BACKEND,
     LocalWorkerSettings,
     TranscriptionRequest,
@@ -78,6 +79,8 @@ from .plugins.factory import (
     register_remote_profiles,
     sync_remote_profiles,
 )
+from .plugins.local_nemotron.segmentation import NemotronSegmentation
+from .plugins.local_nemotron.settings import NemotronWorkerSettings
 from .plugins.manifest import ExecutionType
 from .plugins.remote_http import NOSCRIBE_HTTP_DRIVER, RemoteHttpPlugin
 from .plugins.remote_profiles import (
@@ -240,6 +243,7 @@ def get_config_flag(key: str, default: bool) -> bool:
 
 # Runtime CPU fallback must not overwrite these saved preferences.
 force_pyannote_cpu = get_config_flag('force_pyannote_cpu', False)
+force_nemotron_cpu = get_config_flag('force_nemotron_cpu', False)
 force_whisper_cpu = get_config_flag('force_whisper_cpu', False)
 
 PAUSE_OPTIONS = ['none', '1sec+', '2sec+', '3sec+']
@@ -560,17 +564,14 @@ def create_transcription_job(audio_file=None, transcript_file=None, start_time=N
 
 
 def select_diarization_model(inference_backend, transcription_model: ModelRef) -> ModelRef:
-    """Prefer diarization on the selected remote profile, then local Pyannote."""
-    models = inference_backend.list_models("diarization")
-    for model in models:
-        if model.ref.backend_id == transcription_model.backend_id:
+    """Select Nemotron by default, or Pyannote when explicitly requested."""
+    setting = str(get_config('diarization_engine', 'auto')).strip().lower()
+    engine = 'pyannote' if setting == 'pyannote' else 'nemotron'
+    for model in inference_backend.list_models("diarization"):
+        if model.ref.backend_id == transcription_model.backend_id and model.engine == engine:
             return model.ref
-    local_default = ModelRef(LOCAL_DIARIZATION_BACKEND, "default")
-    if any(model.ref == local_default for model in models):
-        return local_default
-    if models:
-        return models[0].ref
-    return local_default
+    backend = LOCAL_DIARIZATION_BACKEND if engine == 'pyannote' else LOCAL_NEMOTRON_BACKEND
+    return ModelRef(backend, "default")
 
 
 def model_uses_remote_backend(inference_backend, model: ModelRef) -> bool:
@@ -891,7 +892,6 @@ def _init_app_state(app):
     app.worker_settings = LocalWorkerSettings(
         cpu_threads=int(number_threads),
         force_whisper_cpu=force_whisper_cpu,
-        force_diarization_cpu=force_pyannote_cpu,
         vad_threshold=vad_threshold,
     )
     app.inference_backend = create_builtin_registry(
@@ -901,6 +901,7 @@ def _init_app_state(app):
         },
         settings=app.worker_settings,
         settings_dir=Path(config_dir) / "plugin-settings",
+        nemotron_defaults=NemotronWorkerSettings(device='cpu' if force_nemotron_cpu else 'auto'),
     )
     app.remote_backend_registration_errors = register_remote_profiles(
         app.inference_backend,
@@ -3271,7 +3272,7 @@ class App(ctk.CTk):
                 )
 
                 #-------------------------------------------------------
-                # 2) Speaker identification (diarization) with pyannote
+                # 2) Speaker identification (diarization)
 
                 # Helper Functions:
 
@@ -3345,7 +3346,9 @@ class App(ctk.CTk):
 
                         self.logn()
                         self.logn(t('start_identifying_speakers'), 'highlight')
-                        self.logn(t('loading_pyannote'))
+                        diarization_engine = self._diarization_engine(job)
+                        if diarization_engine in ('nemotron', 'pyannote'):
+                            self.logn(t(f'loading_{diarization_engine}'))
                         # self.set_progress(1, 100, speaker_setting)
 
                         while not remote_workflow_pending:
@@ -3362,10 +3365,11 @@ class App(ctk.CTk):
                                     diarization_audio, job
                                 )
                                 diarization = list(diarization_result)
+                                self._warn_diarization_limit(job, diarization)
                                 break
                             except Exception as err:
                                 if self._handle_cuda_fallback(
-                                    'pyannote', err, job
+                                    diarization_engine, err, job
                                 ):
                                     continue
                                 raise
@@ -3566,14 +3570,37 @@ class App(ctk.CTk):
                         job.speaker_name_map = {}
                         job.has_partial_transcript = False
 
+                    segmentation = None
+
+                    def use_diarization(result):
+                        nonlocal segmentation
+                        if self._diarization_engine(job) == 'nemotron':
+                            segmentation = NemotronSegmentation(result)
+
+                    if diarization_result is not None:
+                        use_diarization(diarization_result)
+
                     def on_segment(segment: TranscriptionSegment):
+                        if segmentation is None or not segment.text or not segment.text.strip():
+                            write_passage(segment)
+                            return
+                        for passage in segmentation.passages(segment):
+                            label = passage.label
+                            if label.startswith('SPEAKER_'):
+                                label = 'S' + label[8:]
+                            if passage.overlapping and job.overlapping and speaker and speaker != label:
+                                label = '//' + label
+                            write_passage(passage.segment, label, adjust_timing=passage.segment is segment)
+
+                    def write_passage(segment: TranscriptionSegment, assigned_speaker=None, *, adjust_timing=True):
                         nonlocal first_segment, last_segment_end, last_timestamp_ms, p, speaker, speaker_disp, prev_speaker
                         # Empty segments must not create speaker labels, pauses,
                         # or autosaves that look like a meaningful transcript.
                         if not segment.text or not segment.text.strip():
                             return
 
-                        segment = adjust_for_pause(segment)
+                        if adjust_timing:
+                            segment = adjust_for_pause(segment)
 
                         # get time of the segment in milliseconds
                         start = round(segment.start * 1000.0)
@@ -3609,7 +3636,7 @@ class App(ctk.CTk):
                             if first_segment:
                                 self.logn()
                                 self.logn()
-                        last_segment_end = end
+                        last_segment_end = max(last_segment_end, end)
 
                         # write text to the doc
                         # diarization (speaker detection)?
@@ -3623,11 +3650,16 @@ class App(ctk.CTk):
                             # means two speakers who were given the same name still
                             # start separate paragraphs, and a name that happens to
                             # begin with "//" is not mistaken for the overlap marker.
-                            new_speaker = find_speaker(diarization, start, end)
+                            new_speaker = (find_speaker(diarization, start, end)
+                                           if assigned_speaker is None else assigned_speaker)
                             new_speaker_disp = self._apply_speaker_name(new_speaker, job)
                             if (speaker != new_speaker) and (new_speaker != ''): # speaker change
                                 if new_speaker[:2] == '//': # is overlapping speech, create no new paragraph
-                                    prev_speaker = speaker
+                                    if speaker.startswith('//'):
+                                        p.lastElementChild.appendText('//')
+                                        self.log('//')
+                                    else:
+                                        prev_speaker = speaker
                                     speaker = new_speaker
                                     speaker_disp = new_speaker_disp
                                     seg_text = f' {speaker_disp}:{seg_text}'
@@ -3735,6 +3767,7 @@ class App(ctk.CTk):
                                 diarization=diarization,
                                 transcript_start=transcript_start,
                                 on_reset=reset_transcript,
+                                on_diarization=use_diarization,
                             )
                             info = remote_workflow_result.transcription_info
                             if info is None:
@@ -3767,6 +3800,9 @@ class App(ctk.CTk):
                             raise
                     finally:
                         if not first_segment:
+                            if speaker.startswith('//') and p.lastElementChild:
+                                p.lastElementChild.appendText('//')
+                                self.log('//')
                             save_doc()
                             job.has_partial_transcript = job.status != JobStatus.FINISHED
                             # A canceled or failed job saves its transcript under
@@ -3878,14 +3914,20 @@ class App(ctk.CTk):
 
         registry = getattr(self, 'inference_backend', None)
         if registry is not None:
-            model = job.diarization_model if component == 'pyannote' else job.transcription_model
-            expected_backend = LOCAL_DIARIZATION_BACKEND if component == 'pyannote' else LOCAL_WHISPER_BACKEND
+            model = job.transcription_model if component == 'whisper' else job.diarization_model
+            expected_backend = {'whisper': LOCAL_WHISPER_BACKEND,
+                                'pyannote': LOCAL_DIARIZATION_BACKEND,
+                                'nemotron': LOCAL_NEMOTRON_BACKEND}.get(component)
             if model.backend_id != expected_backend:
                 return False
             if registry.get(model.backend_id).settings.device != 'auto':
                 return False
 
-        if component == 'pyannote':
+        if component == 'nemotron':
+            if (registry is None and force_nemotron_cpu) or job.nemotron_cpu_fallback:
+                return False
+            job.nemotron_cpu_fallback = True
+        elif component == 'pyannote':
             if (registry is None and force_pyannote_cpu) or job.pyannote_cpu_fallback:
                 return False
             job.pyannote_cpu_fallback = True
@@ -3899,7 +3941,7 @@ class App(ctk.CTk):
         job.gpu_errors[component] = error
         if error.classification == 'worker_crash':
             message = t('gpu_worker_crash_retry',
-                        component='PyAnnote' if component == 'pyannote' else 'Whisper',
+                        component={'pyannote': 'PyAnnote', 'nemotron': 'Nemotron', 'whisper': 'Whisper'}[component],
                         exitcode=error.exitcode, stage=error.stage,
                         option=f'force_{component}_cpu')
         else:
@@ -3976,6 +4018,7 @@ class App(ctk.CTk):
         diarization: list[DiarizationSegment],
         transcript_start: int | None = None,
         on_reset=lambda: None,
+        on_diarization=lambda _result: None,
     ):
         """Run diarization and transcription with one queued remote upload."""
         request = InferenceWorkflowRequest(
@@ -3983,7 +4026,7 @@ class App(ctk.CTk):
             diarization=DiarizationRequest(
                 audio_path=tmp_audio_file,
                 model=job.diarization_model,
-                num_speakers=job.num_speakers,
+                num_speakers=None if self._diarization_engine(job) == 'nemotron' else job.num_speakers,
             ),
             transcription=TranscriptionRequest(
                 audio_path=tmp_audio_file,
@@ -4056,9 +4099,11 @@ class App(ctk.CTk):
                 elif operation == 'transcription':
                     self.set_progress(3, percent, _job_speaker_setting(job))
 
-        def receive_diarization(segments) -> None:
+        def receive_diarization(result) -> None:
             offset = job.start if transcript_start is None else transcript_start
-            diarization[:] = segments
+            diarization[:] = result
+            on_diarization(result)
+            self._warn_diarization_limit(job, diarization)
             for segment in diarization:
                 line = f'{utils.ms_to_str(offset + segment.start_ms, include_ms=True)} - {utils.ms_to_str(offset + segment.end_ms, include_ms=True)} {segment.label}'
                 self.logn(line, where='file')
@@ -4072,21 +4117,40 @@ class App(ctk.CTk):
             is_cancelled=lambda: self.cancel,
         )
 
+    def _diarization_engine(self, job):
+        ref = job.diarization_model
+        if ref.backend_id == LOCAL_DIARIZATION_BACKEND:
+            return 'pyannote'
+        if ref.backend_id == LOCAL_NEMOTRON_BACKEND:
+            return 'nemotron'
+        return self.inference_backend.get_model(ref).engine
+
+    def _warn_diarization_limit(self, job, diarization):
+        if (self._diarization_engine(job) == 'nemotron'
+                and len({segment.label for segment in diarization}) >= 8):
+            self.logn(t('nemotron_all_speakers'), 'highlight')
+
     def _run_diarize_subprocess(self, tmp_audio_file: str, job):
-        """Run Pyannote through the UI-independent local backend."""
+        """Run the selected diarization backend."""
+        engine = self._diarization_engine(job)
+        name = {'nemotron': 'Nemotron', 'pyannote': 'PyAnnote'}.get(engine, engine)
+        cpu_retry = (job.nemotron_cpu_fallback if engine == 'nemotron'
+                     else job.pyannote_cpu_fallback)
         request = DiarizationRequest(
             audio_path=tmp_audio_file,
             model=job.diarization_model,
-            num_speakers=job.num_speakers,
+            num_speakers=None if engine == 'nemotron' else job.num_speakers,
         )
 
         def log_message(level: str, message: str) -> None:
-            self.logn('PyAnnote: ' + message, where='both' if level == 'info' else 'file')
+            self.logn(f'{name}: {message}', where='both' if level == 'info' else 'file')
 
         def update_progress(step: str, percent: int) -> None:
             self.logr(f'{step}: {percent}%')
             if step == 'segmentation':
                 self.set_progress(2, percent * 0.3, _job_speaker_setting(job))
+            elif step == 'diarization':
+                self.set_progress(2, percent, _job_speaker_setting(job))
             elif step == 'embeddings':
                 self.set_progress(2, 30 + (percent * 0.7), _job_speaker_setting(job))
 
@@ -4096,15 +4160,15 @@ class App(ctk.CTk):
                 on_log=log_message,
                 on_progress=update_progress,
                 is_cancelled=lambda: self.cancel,
-                **({'device_override': 'cpu'} if job.pyannote_cpu_fallback else {}),
+                **({'device_override': 'cpu'} if cpu_retry else {}),
             )
         except (InferenceWorkerError, WorkerError) as error:
             if getattr(error, 'user_message_id', None):
                 self.logn(_gui_error_message(error), 'error')
-                self.logn(f'PyAnnote error: {error}', where='file')
-                print(f'PyAnnote error: {error}', file=sys.stderr)
+                self.logn(f'{name} error: {error}', where='file')
+                print(f'{name} error: {error}', file=sys.stderr)
             else:
-                self.logn(f'PyAnnote error: {error}', 'error')
+                self.logn(f'{name} error: {error}', 'error')
             if error.trace:
                 self.logn(error.trace, where='file')
             raise

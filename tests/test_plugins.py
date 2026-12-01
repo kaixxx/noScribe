@@ -195,14 +195,14 @@ def test_builtin_plugins_load_manifests_and_advertise_models():
 
     manifests = {manifest.id: manifest for manifest in registry.list_plugins()}
     assert manifests["local-whisper"].execution.type is ExecutionType.BUILTIN
-    assert manifests["local-pyannote"].execution.type is ExecutionType.BUILTIN
+    assert manifests["local-nemotron"].execution.type is ExecutionType.BUILTIN
     assert {str(model.ref) for model in registry.list_models("transcription")} == {
         "local-whisper:precise",
         "local-whisper:custom",
     }
     assert [
         str(model.ref) for model in registry.list_models("diarization")
-    ] == ["local-pyannote:default"]
+    ] == ["local-nemotron:default"]
 
 
 def test_external_worker_protocol_has_versioned_request_and_shared_events():

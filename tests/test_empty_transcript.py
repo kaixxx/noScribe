@@ -12,7 +12,8 @@ pytest.importorskip("tkinter")
 import noScribe.main as m
 from noScribe.models import ModelRef
 from noScribe.inference import (
-    DiarizationSegment, InferenceWorkflowResult, TranscriptionInfo, TranscriptionSegment,
+    DiarizationResult, DiarizationSegment, InferenceWorkflowResult, TranscriptionInfo,
+    TranscriptionSegment, TranscriptionWord,
 )
 
 
@@ -75,6 +76,7 @@ def test_empty_result_fails_without_saving(app, tmp_path, monkeypatch, suffix, d
 @pytest.mark.parametrize("texts", [[], ["", " \t\n ", "\u2003"], [" Hello"]])
 def test_combined_workflow_handles_empty_and_valid_results(app, tmp_path, monkeypatch, texts):
     monkeypatch.setattr(app.inference_backend, "supports_workflow", lambda *args: True)
+    monkeypatch.setattr(app.inference_backend, "get_model", lambda ref: SimpleNamespace(engine="pyannote"))
 
     def run_workflow(request, **callbacks):
         assert request.audio_path.endswith(".flac")
@@ -225,6 +227,7 @@ def test_local_cpu_retry_restarts_document_and_next_job_uses_gpu(app, tmp_path, 
 def test_remote_cpu_retry_replaces_partial_document(app, tmp_path, monkeypatch, combined):
     monkeypatch.setattr(m, 'model_uses_remote_backend', lambda *args: True)
     monkeypatch.setattr(app.inference_backend, 'supports_workflow', lambda *args: combined)
+    monkeypatch.setattr(app.inference_backend, 'get_model', lambda ref: SimpleNamespace(engine='pyannote'))
 
     def workflow(request, **callbacks):
         callbacks['on_transcription_segment'](_segment(' GPU partial'))
@@ -249,3 +252,51 @@ def test_remote_cpu_retry_replaces_partial_document(app, tmp_path, monkeypatch, 
     transcript = Path(job.transcript_file).read_text(encoding='utf-8')
     assert 'CPU replacement' in transcript
     assert 'GPU partial' not in transcript
+
+
+@pytest.mark.parametrize("overlapping", [True, False])
+def test_nemotron_workflow_writes_selected_passages_once(app, tmp_path, monkeypatch, overlapping):
+    monkeypatch.setattr(m, 'model_uses_remote_backend', lambda *args: True)
+    monkeypatch.setattr(app.inference_backend, 'supports_workflow', lambda *args: True)
+    monkeypatch.setattr(app.inference_backend, 'get_model', lambda ref: SimpleNamespace(engine='nemotron'))
+
+    def run_workflow(request, **callbacks):
+        assert request.diarization.num_speakers is None
+        diarization = DiarizationResult((
+            DiarizationSegment(0, 3000, 'SPEAKER_00'),
+            DiarizationSegment(1100, 1530, 'SPEAKER_01'),
+        ))
+        callbacks['on_diarization_result'](diarization)
+        words = (
+            TranscriptionWord(' Hello', 0.1, 0.9),
+            TranscriptionWord(' Yes', 1.1, 1.53),
+            TranscriptionWord(' continue', 1.8, 2.5),
+        )
+        callbacks['on_transcription_segment'](TranscriptionSegment(0.1, 2.5, ' Hello Yes continue', words))
+        return InferenceWorkflowResult(transcription_info=TranscriptionInfo(duration=3))
+
+    monkeypatch.setattr(app.inference_backend, 'run_workflow', run_workflow)
+    job = _job(tmp_path, detection='2')
+    job.transcription_model = ModelRef('test-server', 'whisper')
+    job.diarization_model = ModelRef('test-server', 'local-nemotron/default')
+    job.overlapping = overlapping
+    job.timestamps = False
+    app.queue.add_job(job)
+    app.transcription_worker()
+
+    assert job.status == m.JobStatus.FINISHED, job.error_message
+    transcript = Path(job.transcript_file).read_text(encoding='utf-8')
+    assert transcript.count(' Yes</a>') == 1
+    assert ('//S01: Yes' in transcript) is overlapping
+    assert ('S01: Yes' in transcript)
+    assert 'continue' in transcript
+
+
+def test_default_diarization_does_not_select_pyannote_on_an_older_server(app, monkeypatch):
+    pyannote = ModelRef('test-server', 'local-pyannote/default')
+    whisper = ModelRef('test-server', 'local-whisper/precise')
+    monkeypatch.setattr(app.inference_backend, 'list_models',
+                        lambda capability: [SimpleNamespace(ref=pyannote, engine='pyannote')])
+    assert m.select_diarization_model(app.inference_backend, whisper) == ModelRef('local-nemotron', 'default')
+    monkeypatch.setitem(m.config, 'diarization_engine', 'pyannote')
+    assert m.select_diarization_model(app.inference_backend, whisper) == pyannote

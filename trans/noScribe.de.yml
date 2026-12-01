@@ -112,6 +112,9 @@ de:
   audio_conversion_finished: 'Umwandlung fertig.'
   audio_conversion_skipped_invalid_packets: '%{count} fehlerhafte Audiopakete wurden übersprungen.'
   start_identifying_speakers: 'Sprecher:innen identifizieren...'
+  loading_nemotron: "Nemotron laden"
+  nemotron_cuda_retry: "Nemotron ist auf CUDA fehlgeschlagen. Neuer Versuch auf der CPU."
+  nemotron_all_speakers: "Nemotron verwendet alle acht Sprecherkan?le. Weitere Stimmen k?nnen zusammengefasst oder ?bersehen werden."
   loading_pyannote: 'Pyannote laden'
   streaming_audio: 'Audio wird zum Server gestreamt...'
   start_canceling: 'Abbrechen läuft...'

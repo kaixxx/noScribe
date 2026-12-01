@@ -4,7 +4,7 @@ Client and server must both support HTTP protocol version 2. Version 1 clients
 cannot replace streamed partial transcripts on a CPU retry and must be updated
 together with the server. The URL prefix remains `/v1`.
 
-The server reuses the same `local-whisper` and `local-pyannote` plugins as the
+The server reuses the same `local-whisper` and `local-nemotron` plugins as the
 desktop application. It accepts atomic workflows containing transcription,
 diarization, or both. A single execution slot serializes all workflows on CPU
 and GPU alike.
@@ -42,6 +42,8 @@ application.
 On Windows, use `requirements_win_cuda.txt` or `requirements_win_cpu.txt`
 instead. No separate server requirements installation is needed.
 
+Fetch the bundled Nemotron checkpoint with `git lfs pull` when preparing the source checkout. The server loads it from the plugin directory offline.
+
 The configured Whisper directory contains one subdirectory per model, each
 with a `model.bin`. Worker settings belong to the server administrator and are
 not taken from the desktop configuration or remote job options.
@@ -59,7 +61,7 @@ vad_threshold: 0.5
 ```
 
 ```yaml
-# plugin-settings/local-pyannote.yml
+# plugin-settings/local-nemotron.yml
 device: cuda
 ```
 
@@ -88,8 +90,8 @@ Content-Type: application/json
   "tasks": [
     {
       "type": "diarization",
-      "model": "local-pyannote/default",
-      "options": {"num_speakers": 2}
+      "model": "local-nemotron/default",
+      "options": {}
     },
     {
       "type": "transcription",
@@ -100,6 +102,8 @@ Content-Type: application/json
   "audio": {"filename": "interview.flac", "size": 12345678}
 }
 ```
+
+Nemotron estimates the speaker count automatically, including when a client supplies `num_speakers`.
 
 The response contains `job_id`, `job_token`, `state`, and `position`. Poll with
 the token in `X-noScribe-Job-Token`. Once the state is `ready_for_upload`, send

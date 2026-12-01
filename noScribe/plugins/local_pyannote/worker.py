@@ -2,58 +2,13 @@ import contextlib
 import os
 import platform
 import sys
-from .worker_errors import WorkerState
+from ...worker_errors import WorkerState
+from ..diarization_audio import load_waveform, select_device
 
 if sys.version_info >= (3, 12):
     import importlib.resources as impres
 else:
     import importlib_resources as impres
-
-if platform.system() == "Darwin" and platform.machine() == "x86_64":
-    os.environ.setdefault("OMP_NUM_THREADS", "1")
-    os.environ.setdefault("MKL_NUM_THREADS", "1")
-    os.environ.setdefault("MKL_THREADING_LAYER", "GNU")
-    os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")  # temp workaround for iomp5 dup
-
-def load_waveform(audio_file):
-    """Load audio as the in-memory ``(channels, frames)`` float32 tensor +
-    sample rate that pyannote's waveform input expects.
-
-    The input is the WAV written by ``noScribe.audio.convert.ToWav``, which
-    owns the format, so plain soundfile can read it -- no torchaudio/torchcodec
-    decoding backends needed. Passing the waveform in memory also keeps
-    pyannote's own decoder out of play.
-    """
-    # Both imports are deferred so this module stays stdlib-only at import
-    # time, as whisper_mp_worker does. For torch that is load-bearing beyond
-    # tidiness: the OMP/MKL environment above must be set before torch pulls in
-    # OpenMP, and main.py imports this module in the GUI process just to reach
-    # the entrypoint.
-    import soundfile
-    import torch
-    try:
-        data, sample_rate = soundfile.read(audio_file, dtype="float32", always_2d=True)
-    except RuntimeError as e:
-        # libsndfile funnels every open failure through one exception type and
-        # only the code tells them apart, so a locked or unreadable file must
-        # not be reported as a format problem. (RuntimeError rather than
-        # soundfile.LibsndfileError: the latter only exists from soundfile
-        # 0.11, and it derives from RuntimeError anyway.)
-        if getattr(e, "code", None) == 1:      # SF_ERR_UNRECOGNISED_FORMAT
-            raise RuntimeError(
-                f"Could not decode {audio_file}: not a WAV the diarization "
-                f"worker can read. {e}") from e
-        raise RuntimeError(f"Could not read {audio_file}: {e}") from e
-    if data.shape[0] == 0:
-        # A header with no frames: soundfile accepts it and would hand pyannote
-        # a (1, 0) tensor, which its own validator rejects with a message about
-        # tensor layout that names nothing the user can act on.
-        raise RuntimeError(
-            f"{audio_file} contains no audio. Check the start and stop times.")
-    # .contiguous() is a no-op for mono (the (frames, 1) transpose is already
-    # contiguous); it only copies in the hypothetical multichannel case.
-    return torch.from_numpy(data.T).contiguous(), sample_rate  # (ch, frames)
-
 
 @contextlib.contextmanager
 def hide_speechbrain():
@@ -157,21 +112,10 @@ def pyannote_proc_entrypoint(args: dict, q):
         plog("debug", "Subprocess (diarize) started. Initializing PyAnnote pipeline...")
         
         state.update('device_selection')
-        # determine xpu
-        device = args.get("device", "")
-        if device in ('', 'auto'):
-            if platform.system() == "Darwin":  # MAC
-                device = 'mps' if platform.mac_ver()[0] >= '12.3' and torch.backends.mps.is_available() else 'cpu'
-            elif platform.system() in ('Windows', 'Linux'):
-                try:
-                    device = 'cuda' if torch.cuda.is_available() and torch.cuda.device_count() > 0 else 'cpu'
-                except:
-                    device = 'cpu'
-            else:
-                raise Exception('Platform not supported yet.')
+        device = select_device(args.get('device'))
 
         state.update('model_loading', device=device)
-        with impres.as_file(impres.files("pyannote")) as mypath, hide_speechbrain():
+        with impres.as_file((impres.files(__package__) / "model")) as mypath, hide_speechbrain():
             pipeline = Pipeline.from_pretrained(mypath)
         state.update('audio_loading')
         waveform, sample_rate = load_waveform(audio_file)
