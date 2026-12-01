@@ -7,3 +7,8 @@ docker/requirements*.lock text eol=lf
 
 # Preserve original NVIDIA license documents and their recorded SHA-256 values.
 third_party_licenses/nvidia/*LICENSE.txt -text
+
+# Preserve checkpoint configuration hashes and store the weights in Git LFS.
+noScribe/plugins/local_nemotron/model/model.safetensors filter=lfs diff=lfs merge=lfs -text
+noScribe/plugins/local_nemotron/model/config.json -text
+noScribe/plugins/local_nemotron/model/processor_config.json -text
