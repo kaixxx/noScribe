@@ -425,6 +425,15 @@ def _job_language_name(job: TranscriptionJob) -> str:
     )
 
 
+def _whisper_language_from_status(message_id: str, params: dict) -> str | None:
+    if message_id == 'language_en_only':
+        return 'en'
+    language = params.get('lang')
+    if message_id == 'language_detect' and isinstance(language, str):
+        return language
+    return None
+
+
 def _job_speaker_setting(job: TranscriptionJob) -> str:
     if not job.diarization_enabled:
         return 'none'
@@ -3580,11 +3589,11 @@ class App(ctk.CTk):
                     if diarization_result is not None:
                         use_diarization(diarization_result)
 
-                    def on_segment(segment: TranscriptionSegment):
+                    def on_segment(segment: TranscriptionSegment, *, language: str | None = None):
                         if segmentation is None or not segment.text or not segment.text.strip():
                             write_passage(segment)
                             return
-                        for passage in segmentation.passages(segment):
+                        for passage in segmentation.passages(segment, language=language or job.language):
                             label = passage.label
                             if label.startswith('SPEAKER_'):
                                 label = 'S' + label[8:]
@@ -3951,6 +3960,7 @@ class App(ctk.CTk):
 
     def _run_whisper_subprocess_stream(self, tmp_audio_file: str, job, on_segment, diarization=None, on_reset=None):
         """Run Faster-Whisper through the UI-independent local backend."""
+        language = None
         request = TranscriptionRequest(
             audio_path=tmp_audio_file,
             model=job.transcription_model,
@@ -3974,6 +3984,8 @@ class App(ctk.CTk):
             self.set_progress(3, percent, _job_speaker_setting(job))
 
         def show_status(message_id: str, params: dict, level: str) -> None:
+            nonlocal language
+            language = _whisper_language_from_status(message_id, params) or language
             if message_id == 'server_queue_wait':
                 if job.status != JobStatus.WAITING_FOR_SERVER:
                     job.status = JobStatus.WAITING_FOR_SERVER
@@ -3985,7 +3997,12 @@ class App(ctk.CTk):
 
         def stream_segment(segment: TranscriptionSegment) -> None:
             mark_transcription_started()
-            on_segment(segment)
+            on_segment(segment, language=language)
+
+        def reset_stream() -> None:
+            nonlocal language
+            language = None
+            on_reset()
 
         try:
             return self.inference_backend.transcribe(
@@ -3996,7 +4013,7 @@ class App(ctk.CTk):
                 on_progress=update_progress,
                 is_cancelled=lambda: self.cancel,
                 **({'device_override': 'cpu'} if job.whisper_cpu_fallback else {}),
-                **({'on_reset': on_reset} if on_reset is not None else {}),
+                **({'on_reset': reset_stream} if on_reset is not None else {}),
             )
         except (InferenceWorkerError, WorkerError) as error:
             if getattr(error, 'user_message_id', None):
@@ -4021,6 +4038,7 @@ class App(ctk.CTk):
         on_diarization=lambda _result: None,
     ):
         """Run diarization and transcription with one queued remote upload."""
+        language = None
         request = InferenceWorkflowRequest(
             audio_path=tmp_audio_file,
             diarization=DiarizationRequest(
@@ -4038,6 +4056,7 @@ class App(ctk.CTk):
         )
 
         def handle_event(event: dict) -> None:
+            nonlocal language
             event_type = event.get('type')
             operation = event.get('operation')
             if event_type == 'task_started':
@@ -4045,6 +4064,7 @@ class App(ctk.CTk):
                     job.status = JobStatus.SPEAKER_IDENTIFICATION
                     self.update_queue_table()
                 elif operation == 'transcription':
+                    language = None
                     if event.get('retry'):
                         on_reset()
                     job.status = JobStatus.TRANSCRIPTION
@@ -4055,6 +4075,8 @@ class App(ctk.CTk):
             elif event_type == 'status':
                 message_id = str(event.get('message_id') or '')
                 params = event.get('params') or {}
+                if operation == 'transcription':
+                    language = _whisper_language_from_status(message_id, params) or language
                 if message_id == 'server_queue_wait':
                     if job.status != JobStatus.WAITING_FOR_SERVER:
                         job.status = JobStatus.WAITING_FOR_SERVER
@@ -4112,7 +4134,7 @@ class App(ctk.CTk):
         return self.inference_backend.run_workflow(
             request,
             on_event=handle_event,
-            on_transcription_segment=on_segment,
+            on_transcription_segment=lambda segment: on_segment(segment, language=language),
             on_diarization_result=receive_diarization,
             is_cancelled=lambda: self.cancel,
         )

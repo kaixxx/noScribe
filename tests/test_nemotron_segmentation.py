@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from noScribe.inference import DiarizationResult, DiarizationSegment, TranscriptionSegment, TranscriptionWord
-from noScribe.plugins.local_nemotron.segmentation import NemotronSegmentation
+from noScribe.plugins.local_nemotron.segmentation import NemotronSegmentation, sentence_ends
 from noScribe.plugins.local_nemotron.worker import EXTENSION_KEY, encode_probabilities
 
 
@@ -11,6 +11,18 @@ def transcript(words):
                   for text, start, end in words)
     return TranscriptionSegment(words[0].start, words[-1].end,
                                 ''.join(word.word for word in words), words)
+
+
+@pytest.mark.parametrize(('first', 'second'), [
+    ('Am 30. November treffen wir uns.', 'Ja.'),
+    ('Am 30.11. treffen wir uns.', 'Ja.'),
+    ('Am 30.11.2026 treffen wir uns.', 'Ja.'),
+    ('Der Termin ist am 30.11.', 'Danach fahren wir weiter.'),
+    ('Das waren 30.', 'Danach ging es weiter.'),
+    ('Dr. Schmidt kommt z. B. morgen.', 'Ja.'),
+])
+def test_german_sentence_boundaries_keep_dates_and_abbreviations_intact(first, second):
+    assert sentence_ends(f'{first} {second}', 'de-DE') == {len(first)}
 
 
 @pytest.mark.parametrize('period', ['.', ''])

@@ -4,9 +4,8 @@ from bisect import bisect_left
 from dataclasses import dataclass, replace
 from itertools import accumulate
 import math
-import re
 
-from uniseg.sentencebreak import sentence_boundaries
+from sentencex import get_sentence_boundaries
 
 from ...inference import TranscriptionSegment
 from .worker import EXTENSION_KEY, decode_probabilities
@@ -17,14 +16,6 @@ MIN_TURN_MS = 100
 MIN_TURN_COVERAGE = 0.8
 MIN_INTERJECTION_FIT = 0.60
 MIN_ACTIVITY_RISE = 0.25
-
-# These forms also occur when Whisper is set to detect the language itself.
-ABBREVIATIONS = re.compile(
-    r"(?<!\w)(?:(?:Dr|Dra|Prof|Mr|Mrs|Ms|Mme|Mlle|Sr|Sra|Srta|Hr|Fr)\.(?=\s+[^\W\d_])"
-    r"|(?:z\.\s*b|d\.\s*h|u\.\s*[aäu]|p\.\s*ej)\.)(?!\w)",
-    re.IGNORECASE,
-)
-
 
 @dataclass(frozen=True)
 class Passage:
@@ -47,20 +38,13 @@ def holds_floor(other, turn):
             and other.end_ms >= turn.end_ms + CONTEXT_MS)
 
 
-def sentence_ends(text):
+def sentence_ends(text: str, language: str | None = None) -> set[int]:
     """Return internal sentence ends, measured before trailing whitespace."""
-    abbreviation_ends = {
-        match.start() + index + 1
-        for match in ABBREVIATIONS.finditer(text)
-        for index, character in enumerate(match.group())
-        if character == '.'
-    }
+    language_code = (language or 'und').lower().replace('_', '-').split('-', 1)[0]
+    boundaries = get_sentence_boundaries(language_code, text)
     return {
-        end for end in (
-            len(text[:offset].rstrip()) for offset in sentence_boundaries(text)
-            if 0 < offset < len(text)
-        )
-        if end > 0 and end not in abbreviation_ends
+        len(text[:boundary['end_index']].rstrip())
+        for boundary in boundaries[:-1]
     }
 
 
@@ -97,14 +81,14 @@ class WordSpans:
                    len(segment.text)]
         return cls(segment, starts, ends, offsets)
 
-    def sentences(self):
+    def sentences(self, language: str | None = None):
         text = self.segment.text
-        ends = sentence_ends(text)
+        ends = sentence_ends(text, language)
         first = 0
         for i, offset in enumerate(self.offsets[1:-1], start=1):
             if not 0 < offset < len(text):
                 continue
-            # Unicode boundaries include the inter-sentence whitespace. Whisper
+            # SentenceX boundaries include the inter-sentence whitespace. Whisper
             # can attach that whitespace to the next word. Match both positions.
             end = len(text[:offset].rstrip())
             if (end in ends and self.ends[i - 1] > self.starts[first]
@@ -186,9 +170,9 @@ class NemotronSegmentation:
         ) if score is not None]
         return during is None or not neighbours or during - max(neighbours) >= MIN_ACTIVITY_RISE
 
-    def passages(self, segment):
+    def passages(self, segment, *, language: str | None = None):
         words = WordSpans.from_segment(segment)
-        sentences = words.sentences() if words is not None else (segment,)
+        sentences = words.sentences(language) if words is not None else (segment,)
         return [self._assign_sentence(sentence) for sentence in sentences]
 
     def _assign_sentence(self, segment):

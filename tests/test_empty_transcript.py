@@ -255,30 +255,52 @@ def test_remote_cpu_retry_replaces_partial_document(app, tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("overlapping", [True, False])
-def test_nemotron_workflow_writes_selected_passages_once(app, tmp_path, monkeypatch, overlapping):
-    monkeypatch.setattr(m, 'model_uses_remote_backend', lambda *args: True)
-    monkeypatch.setattr(app.inference_backend, 'supports_workflow', lambda *args: True)
-    monkeypatch.setattr(app.inference_backend, 'get_model', lambda ref: SimpleNamespace(engine='nemotron'))
+@pytest.mark.parametrize("remote", [False, True])
+def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, monkeypatch, overlapping, remote):
+    monkeypatch.setattr(m, 'model_uses_remote_backend', lambda *args: remote)
+    diarization = DiarizationResult((
+        DiarizationSegment(0, 3000, 'SPEAKER_00'),
+        DiarizationSegment(1100, 1530, 'SPEAKER_01'),
+    ))
+    words = (
+        TranscriptionWord(' Am', 0.1, 0.2),
+        TranscriptionWord(' 30.', 0.2, 0.35),
+        TranscriptionWord(' November', 0.35, 0.55),
+        TranscriptionWord(' treffen', 0.55, 0.7),
+        TranscriptionWord(' wir', 0.7, 0.8),
+        TranscriptionWord(' uns.', 0.8, 0.9),
+        TranscriptionWord(' Ja.', 1.1, 1.53),
+        TranscriptionWord(' Weiter.', 1.8, 2.5),
+    )
+    segment = TranscriptionSegment(0.1, 2.5, ' Am 30. November treffen wir uns. Ja. Weiter.', words)
 
     def run_workflow(request, **callbacks):
         assert request.diarization.num_speakers is None
-        diarization = DiarizationResult((
-            DiarizationSegment(0, 3000, 'SPEAKER_00'),
-            DiarizationSegment(1100, 1530, 'SPEAKER_01'),
-        ))
+        assert request.transcription.language is None
         callbacks['on_diarization_result'](diarization)
-        words = (
-            TranscriptionWord(' Hello.', 0.1, 0.9),
-            TranscriptionWord(' Yes.', 1.1, 1.53),
-            TranscriptionWord(' Continue.', 1.8, 2.5),
-        )
-        callbacks['on_transcription_segment'](TranscriptionSegment(0.1, 2.5, ' Hello. Yes. Continue.', words))
+        callbacks['on_event']({
+            'type': 'status', 'operation': 'transcription', 'message_id': 'language_detect',
+            'params': {'lang': 'de', 'prob': '1.00'},
+        })
+        callbacks['on_transcription_segment'](segment)
         return InferenceWorkflowResult(transcription_info=TranscriptionInfo(duration=3))
 
-    monkeypatch.setattr(app.inference_backend, 'run_workflow', run_workflow)
+    def transcribe(request, **callbacks):
+        assert request.language is None
+        callbacks['on_status']('language_detect', {'lang': 'de', 'prob': '1.00'}, 'info')
+        callbacks['on_segment'](segment)
+        return TranscriptionInfo(duration=3)
+
     job = _job(tmp_path, detection='2')
-    job.transcription_model = ModelRef('test-server', 'whisper')
-    job.diarization_model = ModelRef('test-server', 'local-nemotron/default')
+    if remote:
+        monkeypatch.setattr(app.inference_backend, 'supports_workflow', lambda *args: True)
+        monkeypatch.setattr(app.inference_backend, 'get_model', lambda ref: SimpleNamespace(engine='nemotron'))
+        monkeypatch.setattr(app.inference_backend, 'run_workflow', run_workflow)
+        job.transcription_model = ModelRef('test-server', 'whisper')
+        job.diarization_model = ModelRef('test-server', 'local-nemotron/default')
+    else:
+        monkeypatch.setattr(app, '_run_diarize_subprocess', lambda *args: diarization)
+        monkeypatch.setattr(app.inference_backend, 'transcribe', transcribe)
     job.overlapping = overlapping
     job.timestamps = False
     app.queue.add_job(job)
@@ -286,10 +308,11 @@ def test_nemotron_workflow_writes_selected_passages_once(app, tmp_path, monkeypa
 
     assert job.status == m.JobStatus.FINISHED, job.error_message
     transcript = Path(job.transcript_file).read_text(encoding='utf-8')
-    assert transcript.count(' Yes.</a>') == 1
-    assert ('//S01: Yes.' in transcript) is overlapping
-    assert 'S01: Yes.' in transcript
-    assert 'Continue.' in transcript
+    assert 'S00: Am 30. November treffen wir uns.</a>' in transcript
+    assert transcript.count(' Ja.</a>') == 1
+    assert ('//S01: Ja.' in transcript) is overlapping
+    assert 'S01: Ja.' in transcript
+    assert 'Weiter.' in transcript
 
 
 def test_default_diarization_does_not_select_pyannote_on_an_older_server(app, monkeypatch):
