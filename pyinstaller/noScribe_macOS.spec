@@ -1,23 +1,30 @@
 # -*- mode: python ; coding: utf-8 -*-
 import sys
+from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_submodules
 
 sys.path.insert(0, SPECPATH)
 from collect_licenses import collect_license_files
 
-datas = [('../img/graphic_sw.png', 'img'), ('../LICENSE.txt', '.'), ('../models/precise', 'models/precise/'), ('../models/fast', 'models/fast/'), ('../prompts/prompt.yml', 'prompts'), ('../prompts/prompt_nd.yml', 'prompts/'), ('../pyannote', 'pyannote/'), ('../README.md', '.'), ('../trans', 'trans/')]
+datas = [('../img/graphic_sw.png', 'img'), ('../LICENSE.txt', '.'), ('../models/precise', 'models/precise/'), ('../models/fast', 'models/fast/'), ('../prompts/prompt.yml', 'prompts'), ('../prompts/prompt_nd.yml', 'prompts/'), ('../README.md', '.'), ('../trans', 'trans/')]
 binaries = []
 # noScribe.main is reached through the package's lazy __getattr__, which
 # PyInstaller's static analysis cannot follow -- declare it explicitly.
 hiddenimports = ['noScribe.main']
 datas += collect_data_files('faster_whisper')
-datas += collect_data_files('noScribe.plugins', includes=['**/backend.json'])
-datas += collect_data_files('lightning_fabric')
-tmp_ret = collect_all('pyannote')
-datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_whisper/backend.json'])
 
+
+sys.path.insert(0, str(Path(SPECPATH).parent))
+from noScribe.plugins.local_nemotron.assets import verify_model
+
+datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
+datas += collect_data_files('librosa', includes=['**/*.pyi'])
+hiddenimports += collect_submodules('librosa')
+hiddenimports += collect_submodules('transformers.models.nemotron3_diarization')
+hiddenimports += collect_submodules('transformers.models.nemotron_asr_streaming')
 
 a = Analysis(
     ['../noScribe/__main__.py'],
@@ -30,7 +37,7 @@ a = Analysis(
     runtime_hooks=[],
     # The inference server is deployed from source and is not part of the
     # desktop application bundle.
-    excludes=['speechbrain', 'noScribe.server', 'uvicorn'],
+    excludes=['noScribe.plugins.local_pyannote', 'noScribe.server', 'uvicorn'],
     noarchive=False,
     optimize=0,
 )

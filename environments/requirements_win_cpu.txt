@@ -1,5 +1,5 @@
 # Install with `pip install -r requirements_win_cpu.txt`
-# torchaudio # install as dependency
+torch
 av<19  # faster-whisper 1.2.1 passes metadata_errors to av.open(), which PyAV 19 removed
 AdvancedHTMLParser
 appdirs
@@ -9,11 +9,7 @@ CTkToolTip
 faster-whisper
 fastapi>=0.115,<1
 importlib-resources>=5.10; python_version < "3.12"
-# >=3.11 honours MPL_IGNORE_SYSTEM_FONTS, which the diarization worker sets;
-# see the comment in noScribe/pyannote_mp_worker.py.
-matplotlib>=3.11
 Pillow
-pyannote.audio>=4.0
 pyinstaller==6.14.1 
 # The bootloader in the most recent version of pyinstaller is often falsely detected as malware
 # by anti virus software, so, it's safer to use a version that has been released a few months ago. 
@@ -21,3 +17,5 @@ python-i18n
 PyYAML
 soundfile
 uvicorn>=0.30,<1
+librosa>=0.11
+transformers>=5.18

@@ -64,7 +64,6 @@ ARG TORCH_VARIANT=cpu
 ARG USE_LOCK=1
 
 # libtk8.6: noScribe always imports tkinter/customtkinter, even headless.
-# ffmpeg libs: torchaudio's ffmpeg backend (pyannote) and torchcodec.
 # fonts-symbola: only for the optional GUI mode; provides the folder icon
 # (U+1F4C2) on the file buttons, which DejaVu lacks.
 RUN apt-get update \
@@ -92,18 +91,18 @@ RUN set -eu; cd /tmp/pip; \
     lock=requirements.lock; \
     [ "${TORCH_VARIANT}" = cpu ] || lock="requirements-${TORCH_VARIANT}.lock"; \
     echo "torch==${TORCH_VERSION}" >> constraints.txt; \
-    echo "torchaudio==${TORCH_VERSION}" >> constraints.txt; \
     if [ "${USE_LOCK}" = 1 ]; then \
       [ -f "$lock" ] || { echo "ERROR: no docker/$lock; run docker/update-lock.sh ${TORCH_VARIANT}" >&2; exit 1; }; \
       cat "$lock" >> constraints.txt; \
     fi; \
-    pip install --index-url "https://download.pytorch.org/whl/${TORCH_VARIANT}" -c constraints.txt \
-        "torch==${TORCH_VERSION}" "torchaudio==${TORCH_VERSION}"; \
+    pip install --index-url "https://download.pytorch.org/whl/${TORCH_VARIANT}" --extra-index-url https://pypi.org/simple -c constraints.txt \
+        "torch==${TORCH_VERSION}"; \
     grep -viE '^[[:space:]]*(pyinstaller|fastapi|uvicorn)([<>=!~[:space:]]|$)' requirements.txt > requirements-docker.txt; \
     pip install -r requirements-docker.txt -c constraints.txt; \
     if [ "${USE_LOCK}" = 1 ]; then \
-      pip freeze --all | grep -v '^pip==' > installed.txt; \
-      grep -v '^#' "$lock" | tr -d '\r' | diff -u - installed.txt \
+      normalize() { tr -d '\r' | awk -F '==' '!/^#/ && NF == 2 {gsub(/[-_.]+/,"-",$1); print tolower($1) "==" $2}' | LC_ALL=C sort; }; \
+      pip freeze --all | grep -v '^pip==' | normalize > installed.txt; \
+      normalize < "$lock" | diff -u - installed.txt \
         || { echo "ERROR: installed packages differ from docker/$lock; run docker/update-lock.sh ${TORCH_VARIANT}" >&2; exit 1; }; \
     fi; \
     rm -rf /tmp/pip
@@ -117,6 +116,7 @@ FROM deps
 # above are the ones in the image.
 COPY --from=models /models /opt/noscribe/models
 COPY . /opt/noscribe/
+RUN cd /opt/noscribe && python -m noScribe.plugins.local_nemotron.assets
 COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Run as an unprivileged user. /config and $HOME are world-writable and HOME
@@ -127,7 +127,7 @@ RUN useradd --create-home --uid 1000 noscribe \
  && chmod 1777 /config /home/noscribe \
  && chown noscribe:noscribe /data
 
-# PYTHONPATH: noScribe locates its resources (models, pyannote, trans, img,
+# PYTHONPATH: noScribe locates its resources (models, trans, img,
 # prompts) as top-level packages, and the working directory is /data.
 # PYTHONSAFEPATH: keeps `python -m` from putting that working directory, the
 # user's mounted folder, in front of it on sys.path.

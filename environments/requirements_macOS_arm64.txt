@@ -1,11 +1,5 @@
 # Install with `pip install -r requirements_macOS_arm64.txt`
-# Tested stack (2026-07, macOS arm64): torch 2.13 / torchaudio 2.11 /
-# torchcodec 0.15 runs pyannote 4 diarization with identical output and speed
-# as torch 2.8. noScribe supplies pyannote with an in-memory waveform, so its
-# audio path does not require TorchCodec's optional system FFmpeg backend.
 torch==2.13
-torchaudio==2.11
-torchcodec==0.15.0
 av<19  # faster-whisper 1.2.1 passes metadata_errors to av.open(), which PyAV 19 removed
 AdvancedHTMLParser
 appdirs
@@ -14,14 +8,12 @@ CTkToolTip
 faster-whisper
 fastapi>=0.115,<1
 importlib-resources>=5.10; python_version < "3.12"
-# >=3.11 honours MPL_IGNORE_SYSTEM_FONTS, which the diarization worker sets;
-# see the comment in noScribe/pyannote_mp_worker.py.
-matplotlib>=3.11
 Pillow
-pyannote.audio>=4
 pyinstaller
 pyobjc
 python-i18n
 PyYAML
 soundfile
 uvicorn>=0.30,<1
+librosa>=0.11
+transformers>=5.18

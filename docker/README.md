@@ -11,7 +11,7 @@ from this CLI image, as is PyInstaller. Deploy the API server separately using
 [its deployment guide](../noScribe/server/README.md).
 
 Everything runs locally inside the container. The image contains the Whisper
-and pyannote models, so nothing is downloaded at runtime and no audio leaves
+and the Nemotron diarization model, so nothing is downloaded at runtime and no audio leaves
 the machine. (Only the GUI mode contacts GitHub on start to look for a new
 noScribe release, as the desktop app does; `check_for_update` in `config.yml`
 turns that off.)
@@ -38,6 +38,8 @@ revision and verified by SHA-256:
 |-----------|-------------------------------------------------------|
 | `precise` | `dropbox-dash/faster-whisper-large-v3-turbo` (fp16), the default |
 | `fast`    | `mukowaty/faster-whisper-int8` (large-v3-turbo, int8) |
+
+Run `git lfs pull` before building to materialize the bundled Nemotron checkpoint.
 
 A local `models/` folder is ignored (see `docker/Dockerfile.dockerignore`).
 

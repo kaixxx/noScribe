@@ -51,6 +51,8 @@ jobs:
       DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || github.repository_owner }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          lfs: true
 
       # The image is about 8 GB unpacked, plus build cache. Remove
       # preinstalled toolchains that are not needed.
@@ -110,11 +112,11 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p out && chmod 777 out
-          docker run --rm \
+          docker run --rm --network none \
             -v "$PWD/tests/data:/in:ro" \
             -v "$PWD/out:/data" \
             "$LOCAL_TAG" /in/interview.mp3 smoke.txt \
-            --model fast --language de --stop 00:00:45 2>&1 | grep -v '^DEBUG:'
+            --model fast --language de --speaker-detection 2 --stop 00:00:45 2>&1 | grep -v '^DEBUG:'
           test -s out/smoke.txt
           cat out/smoke.txt
           grep -qi 'rspiel' out/smoke.txt
