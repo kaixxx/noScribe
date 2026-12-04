@@ -52,7 +52,10 @@ class ToWav:
         """
 
         logger.debug(
-            "Starting audio conversion to wav: %s -> %s", self.file_input, self.file_output
+            "Starting audio conversion to %s: %s -> %s",
+            self.output_format,
+            self.file_input,
+            self.file_output,
         )
 
         self.container_input = av.open(self.file_input)

@@ -3186,6 +3186,12 @@ class App(ctk.CTk):
             for suffix in (transcription_suffix, diarization_suffix)
             if suffix is not None
         }
+        needs_local_audio = transcription_suffix is None or (
+            job.diarization_enabled and diarization_suffix is None
+        )
+        primary_audio_file = (
+            tmp_audio_file if needs_local_audio else remote_audio_files[transcription_suffix]
+        )
         orig_transcript_file = job.transcript_file
         speaker_setting = _job_speaker_setting(job)
         timestamp_interval = int(get_config('timestamp_interval', 60_000))
@@ -3223,72 +3229,38 @@ class App(ctk.CTk):
                 self.logn()
                 self.logn(t('start_audio_conversion'), 'highlight')
 
-                try:
-                    # Add audio conversion job.
-                    self._ffmpeg_proc = audio.convert.ToWav(
-                        Path(job.audio_file),
-                        Path(tmp_audio_file),
-                        force=True
-                    )
-                    self._ffmpeg_proc.open()
-
-                    if job.start > 0:
-                        self._ffmpeg_proc.seek(job.start)
-
-                    if job.stop > 0:
-                        self._ffmpeg_proc.stop_after(job.stop)
-
-                    # Poll loop to allow responsive cancel during conversion
-                    while self._ffmpeg_proc.convert():
-                        if self.cancel:
-                            # TODO: replace this with an UserCancelException or
-                            # similar.
-                            raise Exception(t('err_user_cancelation'))
-
-                    # Conversion can begin before the requested start by part
-                    # of a frame, or later if a video's audio track is delayed.
-                    # Use its actual media position for all exported timestamps.
-                    transcript_start = self._ffmpeg_proc.start_offset_ms
-
-                except Exception as e:
-                    traceback_str = traceback.format_exc()
-
-                    # Distinguish cancel vs. real error during audio conversion
-                    if str(e) == t('err_user_cancelation') or self.cancel:
-                        job.set_canceled(t('err_user_cancelation'))
-                        self.update_queue_table()
-                        raise e
-                    else:
-                        job.set_error(f"{t('err_converting_audio')}: {e}", traceback_str)
-                        self.update_queue_table()
-                        raise Exception(t('err_ffmpeg'), job.error_message) from e
-
-                finally:
-                    decode_error_count = getattr(self._ffmpeg_proc, "decode_error_count", 0)
-                    if self._ffmpeg_proc is not None:
-                        self._ffmpeg_proc.close()
-                        self._ffmpeg_proc = None
-
-                if decode_error_count > 0:
-                    self.logn(
-                        t(
-                            'audio_conversion_skipped_invalid_packets',
-                            count=decode_error_count,
-                        )
-                    )
-
-                for suffix, remote_audio_file in remote_audio_files.items():
+                converters = {
+                    '.wav': audio.convert.ToWav,
+                    '.flac': audio.convert.ToFlac,
+                    '.opus': audio.convert.ToOpus,
+                }
+                audio_outputs = [primary_audio_file]
+                audio_outputs.extend(
+                    path for path in remote_audio_files.values() if path != primary_audio_file
+                )
+                for audio_output in audio_outputs:
+                    is_primary = audio_output == primary_audio_file
+                    from_original = is_primary or not needs_local_audio
+                    source = Path(job.audio_file if from_original else tmp_audio_file)
+                    target = Path(audio_output)
                     try:
-                        converter = audio.convert.ToOpus if suffix == '.opus' else audio.convert.ToFlac
-                        self._ffmpeg_proc = converter(
-                            Path(tmp_audio_file),
-                            Path(remote_audio_file),
-                            force=True,
-                        )
+                        self._ffmpeg_proc = converters[target.suffix](source, target, force=True)
                         self._ffmpeg_proc.open()
+                        if from_original:
+                            if job.start > 0:
+                                self._ffmpeg_proc.seek(job.start)
+                            if job.stop > 0:
+                                self._ffmpeg_proc.stop_after(job.stop)
+
                         while self._ffmpeg_proc.convert():
                             if self.cancel:
                                 raise Exception(t('err_user_cancelation'))
+
+                        if is_primary:
+                            # The first sample can differ from the requested start
+                            # when seeking or when a video's audio track is delayed.
+                            transcript_start = self._ffmpeg_proc.start_offset_ms
+                            decode_error_count = self._ffmpeg_proc.decode_error_count
                     except Exception as e:
                         traceback_str = traceback.format_exc()
                         if str(e) == t('err_user_cancelation') or self.cancel:
@@ -3304,6 +3276,11 @@ class App(ctk.CTk):
                         if self._ffmpeg_proc is not None:
                             self._ffmpeg_proc.close()
                             self._ffmpeg_proc = None
+                    if is_primary and decode_error_count > 0:
+                        self.logn(t(
+                            'audio_conversion_skipped_invalid_packets',
+                            count=decode_error_count,
+                        ))
                 self.logn(t('audio_conversion_finished'))
                 self.set_progress(1, 100, speaker_setting)
                 remote_workflow_result = None
@@ -3543,11 +3520,11 @@ class App(ctk.CTk):
                             self.logn(t('rescue_saving', file=job.transcript_file), 'error', link=f'file://{job.transcript_file}')
                             last_auto_save = datetime.datetime.now()
 
-                    # Prepare VAD data locally for pause adjustment (audio is
-                    # 16 kHz mono after conversion by PyAV).
+                    # Derive pause boundaries from the primary audio, including
+                    # the upload file when the entire job runs remotely.
                     vad_threshold = self.worker_settings.vad_threshold
                     sampling_rate = 16000
-                    audio_array = decode_audio(tmp_audio_file, sampling_rate=sampling_rate)
+                    audio_array = decode_audio(primary_audio_file, sampling_rate=sampling_rate)
                     duration = audio_array.shape[0] / sampling_rate
                     try:
                         vad_parameters = VadOptions(min_silence_duration_ms=500,

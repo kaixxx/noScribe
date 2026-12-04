@@ -1,3 +1,4 @@
+from pathlib import Path
 import re
 from types import SimpleNamespace
 
@@ -10,11 +11,21 @@ from noScribe.inference import (
 )
 
 
-@pytest.mark.parametrize("transport", [None, ".flac", ".opus"])
+@pytest.mark.parametrize(
+    ("transport", "detection", "remote_diarization"),
+    [
+        (None, "none", False),
+        (None, "auto", False),
+        (".flac", "none", False),
+        (".flac", "auto", True),
+        (".opus", "none", False),
+        (".opus", "auto", True),
+        (".opus", "auto", False),
+    ],
+)
 @pytest.mark.parametrize("suffix", ["html", "txt", "vtt"])
-@pytest.mark.parametrize("detection", ["none", "auto"])
 def test_transcript_uses_actual_converted_media_position(
-    monkeypatch, tmp_path, delayed_audio_video, suffix, detection, transport
+    monkeypatch, tmp_path, delayed_audio_video, suffix, transport, detection, remote_diarization
 ):
     monkeypatch.setattr(m, "config_dir", str(tmp_path))
     monkeypatch.setattr(m, "config", {})
@@ -27,25 +38,48 @@ def test_transcript_uses_actual_converted_media_position(
         timestamps=True, pause=1, cli_mode=True,
     )
     logs = []
+    decode_audio = m.decode_audio
+    pause_audio = transport if remote_diarization or detection == "none" else None
+    expected_audio_files = {f"tmp_audio{pause_audio or '.wav'}"}
+    if transport:
+        expected_audio_files.add(f"tmp_audio{transport}")
+    pause_inputs = []
 
-    def stream(path, job, on_segment, diarization=None):
+    def decode_pause_audio(path, *, sampling_rate):
+        source = Path(path)
+        assert source.suffix == (pause_audio or ".wav")
+        assert {file.name for file in source.parent.iterdir()} == expected_audio_files
+        samples = decode_audio(path, sampling_rate=sampling_rate)
+        assert len(samples) / sampling_rate == pytest.approx(4, abs=0.05)
+        pause_inputs.append(source)
+        return samples
+
+    def stream(path, job, on_segment, diarization=None, on_reset=None):
+        assert Path(path).suffix == (transport or ".wav")
         # Leave a one-second pause before the first phrase to cover pause anchors.
         on_segment(TranscriptionSegment(1.0, 1.5, " Hello"))
         return {}
 
+    def diarize(path, job):
+        assert Path(path).suffix == ".wav"
+        return [DiarizationSegment(1000, 1500, "SPEAKER_00")]
+
     app = m.HeadlessApp()
+    monkeypatch.setattr(m, "decode_audio", decode_pause_audio)
     monkeypatch.setattr(app, "set_progress", lambda *args: None)
     monkeypatch.setattr(app, "update_queue_table", lambda: None)
     monkeypatch.setattr(app, "log", lambda *args, **kwargs: None)
     monkeypatch.setattr(app, "logn", lambda text="", *args, **kwargs: logs.append(text))
     monkeypatch.setattr(app, "_run_whisper_subprocess_stream", stream)
-    monkeypatch.setattr(app, "_run_diarize_subprocess", lambda *args: [
-        DiarizationSegment(1000, 1500, "SPEAKER_00")
-    ])
-    if transport and detection == "auto":
+    monkeypatch.setattr(app, "_run_diarize_subprocess", diarize)
+    if transport:
         job.transcription_model = ModelRef("test-server", "whisper")
+        monkeypatch.setattr(
+            m, "remote_audio_suffix",
+            lambda _backend, model: transport if model.backend_id == "test-server" else None,
+        )
+    if remote_diarization:
         job.diarization_model = ModelRef("test-server", "nemotron")
-        monkeypatch.setattr(m, "remote_audio_suffix", lambda *args: transport)
         monkeypatch.setattr(app.inference_backend, "supports_workflow", lambda *args: True)
         monkeypatch.setattr(app.inference_backend, "get_model", lambda ref: SimpleNamespace(engine="nemotron"))
 
@@ -60,6 +94,7 @@ def test_transcript_uses_actual_converted_media_position(
         monkeypatch.setattr(app.inference_backend, "run_workflow", run_workflow)
     m.App._process_single_job(app, job)
 
+    assert len(pause_inputs) == 1
     text = output.read_text(encoding="utf-8")
     if suffix == "html":
         anchors = re.findall(r'name="ts_(\d+)_(\d+)_', text)
