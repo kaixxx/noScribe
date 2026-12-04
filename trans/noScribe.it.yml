@@ -47,6 +47,7 @@ it:
   warn_speaker_names_more_speakers: 'Sono stati rilevati più oratori dei nomi inseriti (%{n_names}). Gli oratori in eccesso vengono invece numerati, di seguito a quelli con nome e in ordine di apparizione.'
   label_whisper_model: 'Modello:'
   label_add_custom_models: 'Aggiungi modello AI...'
+  server_manager_compression: 'Velocizza il caricamento audio'
   label_overlapping: 'Discorso sovrapposto:'
   label_pause: 'Segna le pause:'
   label_timestamps: 'Timestamps:'

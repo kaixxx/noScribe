@@ -1559,14 +1559,14 @@ class App(ctk.CTk):
         dlg = ctk.CTkToplevel(self)
         self._server_manager_dialog = dlg
         dlg.title(t('server_manager_title'))
-        dlg.geometry('780x440')
-        dlg.minsize(720, 400)
+        dlg.geometry('680x350')
+        dlg.minsize(640, 330)
         dlg.transient(self)
         dlg.grid_columnconfigure(0, weight=0)
         dlg.grid_columnconfigure(1, weight=1)
         dlg.grid_rowconfigure(0, weight=1)
 
-        left = ctk.CTkFrame(dlg, width=240)
+        left = ctk.CTkFrame(dlg, width=220)
         left.grid(row=0, column=0, padx=(15, 8), pady=15, sticky='nsew')
         left.grid_propagate(False)
         left.grid_rowconfigure(1, weight=1)
@@ -1608,12 +1608,12 @@ class App(ctk.CTk):
             ('api_key', 'server_manager_api_key'),
         )):
             ctk.CTkLabel(right, text=t(label_key), anchor='w').grid(
-                row=row, column=0, padx=(15, 10), pady=(18 if row == 0 else 8, 4),
+                row=row, column=0, padx=(15, 10), pady=(14 if row == 0 else 6, 4),
                 sticky='w',
             )
             entry = ctk.CTkEntry(right)
             entry.grid(
-                row=row, column=1, padx=(0, 15), pady=(18 if row == 0 else 8, 4),
+                row=row, column=1, padx=(0, 15), pady=(14 if row == 0 else 6, 4),
                 sticky='ew',
             )
             fields[key] = entry
@@ -1627,7 +1627,7 @@ class App(ctk.CTk):
             offvalue=False,
         )
         enabled_checkbox.grid(
-            row=3, column=1, padx=(0, 15), pady=(12, 8), sticky='w'
+            row=3, column=1, padx=(0, 15), pady=(8, 5), sticky='w'
         )
         compression_var = tk.BooleanVar(value=False)
         compression_checkbox = ctk.CTkCheckBox(
@@ -1638,14 +1638,14 @@ class App(ctk.CTk):
             offvalue=False,
         )
         compression_checkbox.grid(
-            row=4, column=1, padx=(0, 15), pady=(4, 8), sticky='w'
+            row=4, column=1, padx=(0, 15), pady=(2, 5), sticky='w'
         )
 
         status_label = ctk.CTkLabel(
-            right, text='', anchor='w', justify='left', wraplength=430
+            right, text='', anchor='w', justify='left', wraplength=330
         )
         status_label.grid(
-            row=5, column=0, columnspan=2, padx=15, pady=(12, 5), sticky='ew'
+            row=5, column=0, columnspan=2, padx=15, pady=(6, 4), sticky='new'
         )
         right.grid_rowconfigure(5, weight=1)
 
@@ -1957,7 +1957,7 @@ class App(ctk.CTk):
         ).grid(row=2, column=1, padx=(4, 10), pady=(5, 10), sticky='e')
 
         actions = ctk.CTkFrame(right, fg_color='transparent')
-        actions.grid(row=5, column=0, columnspan=2, padx=15, pady=15, sticky='e')
+        actions.grid(row=6, column=0, columnspan=2, padx=15, pady=(5, 10), sticky='e')
         test_button = ctk.CTkButton(
             actions,
             text=t('server_manager_test'),

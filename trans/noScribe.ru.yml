@@ -48,6 +48,7 @@ ru:
   warn_speaker_names_more_speakers: 'Обнаружено больше говорящих, чем введено имён (%{n_names}). Остальные говорящие вместо этого нумеруются вслед за названными по имени, в порядке появления.'
   label_whisper_model: 'Модель:'
   label_add_custom_models: 'Добавить модель искусственного интеллекта...'  
+  server_manager_compression: 'Ускорить отправку аудио'
   label_overlapping: 'Перекрытие речи:'
   label_pause: 'Отметьте паузы:'
   label_timestamps: 'Временные метки:'

@@ -142,7 +142,7 @@ text, so profile files must be protected like other credentials.
 
 The desktop GUI exposes these files through **Add or manage server...** at the
 end of the model menu. It can create, edit, enable, test, and delete profiles.
-The **Compression** checkbox stores `compression: true` in the profile and
+The **Speed up audio uploads** checkbox stores `compression: true` in the profile and
 selects mono Opus at 48 kbit/s when the server advertises `opus_upload`.
 The default is FLAC. Older servers continue to receive FLAC.
 Changes are synchronized with the backend registry immediately; profile
