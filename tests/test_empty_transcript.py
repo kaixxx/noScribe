@@ -258,6 +258,8 @@ def test_remote_cpu_retry_replaces_partial_document(app, tmp_path, monkeypatch, 
 @pytest.mark.parametrize("remote", [False, True])
 def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, monkeypatch, overlapping, remote):
     monkeypatch.setattr(m, 'model_uses_remote_backend', lambda *args: remote)
+    progress = []
+    monkeypatch.setattr(app, 'set_progress', lambda step, value, *_: progress.append((step, value)))
     diarization = DiarizationResult((
         DiarizationSegment(0, 3000, 'SPEAKER_00'),
         DiarizationSegment(1100, 1530, 'SPEAKER_01'),
@@ -278,6 +280,9 @@ def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, mo
         assert request.diarization.num_speakers is None
         assert request.transcription.language is None
         callbacks['on_event']({'type': 'log', 'operation': 'diarization', 'msg': 'Using cuda'})
+        callbacks['on_event']({
+            'type': 'progress', 'operation': 'diarization', 'step': 'diarization', 'pct': 60,
+        })
         callbacks['on_diarization_result'](diarization)
         callbacks['on_event']({
             'type': 'status', 'operation': 'transcription', 'message_id': 'language_detect',
@@ -285,6 +290,10 @@ def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, mo
         })
         callbacks['on_transcription_segment'](segment)
         return InferenceWorkflowResult(transcription_info=TranscriptionInfo(duration=3))
+
+    def diarize(request, **callbacks):
+        callbacks['on_progress']('diarization', 60)
+        return diarization
 
     def transcribe(request, **callbacks):
         assert request.language is None
@@ -300,7 +309,8 @@ def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, mo
         job.transcription_model = ModelRef('test-server', 'whisper')
         job.diarization_model = ModelRef('test-server', 'local-nemotron/default')
     else:
-        monkeypatch.setattr(app, '_run_diarize_subprocess', lambda *args: diarization)
+        monkeypatch.delattr(app, '_run_diarize_subprocess')
+        monkeypatch.setattr(app.inference_backend, 'diarize', diarize)
         monkeypatch.setattr(app.inference_backend, 'transcribe', transcribe)
     job.overlapping = overlapping
     job.timestamps = False
@@ -308,6 +318,7 @@ def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, mo
     app.transcription_worker()
 
     assert job.status == m.JobStatus.FINISHED, job.error_message
+    assert (2, 60) in progress
     if remote:
         assert 'Nemotron: Using cuda' in app.logs
     transcript = Path(job.transcript_file).read_text(encoding='utf-8')

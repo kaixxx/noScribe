@@ -267,6 +267,11 @@ workers: `log`, `status`, `progress`, `segment`, and `result`. A `result` event
 always contains an `ok` flag. Only one inference request is active per worker;
 therefore the current event envelope does not need to repeat the request ID.
 
+A diarization worker reports the progress of the full task as
+`{"type":"progress","step":"diarization","pct":0}`. Each worker calculates
+its own percentage, from 0 to 100. It reports 100 after preparing a successful
+result. The server forwards the same percentage to the client.
+
 Manifest and protocol versions are checked before a plugin is registered.
 Downloading, signature verification, and discovery of an installed-plugin
 directory will be added with the plugin manager; they are deliberately not

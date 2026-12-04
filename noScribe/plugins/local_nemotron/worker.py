@@ -1,10 +1,10 @@
 """Offline Nemotron diarization and frame activity in the worker protocol."""
 
 import os
-import threading
 
 from ...worker_errors import WorkerState
 from ..diarization_audio import load_waveform, select_device
+from ..diarization_progress import DiarizationProgress
 from .assets import model_path
 
 # The model's output frame: transformers upsamples its 80 ms encoder frames to
@@ -15,52 +15,9 @@ FRAME_S = 0.01
 # the plugin's backend ID.
 EXTENSION_KEY = "local-nemotron"
 
-# A worker without steps of its own reports its whole run under this name.
-PROGRESS_STEP = "diarization"
-
-# The model takes the whole recording in one call that reports nothing, 90 s
-# for 36 minutes of audio on a CPU and longer for longer recordings. A server
-# streams the worker's events to its client, and a reverse proxy cuts a stream
-# that stays silent past its idle timeout (nginx: 60 s), so the last progress
-# is sent again at this interval while the worker runs.
-KEEPALIVE_S = 15
-# The share of the progress bar the features take; the model has the rest.
 FEATURES_PCT = 20
+FORWARD_PCT = 95  # Leave a final step for extracting and encoding the result.
 
-
-class Progress:
-    """Progress messages under PROGRESS_STEP: sent when they change and, as a
-    keep-alive, repeated every KEEPALIVE_S while the block runs."""
-
-    def __init__(self, q):
-        self.q, self.pct, self.stop = q, 0, threading.Event()
-        self.thread = threading.Thread(target=self._repeat, daemon=True)
-
-    def __call__(self, pct):
-        pct = int(pct)
-        if pct != self.pct:
-            self.pct = pct
-            self._send()
-
-    def _send(self):
-        try:
-            self.q.put({"type": "progress", "step": PROGRESS_STEP, "pct": self.pct})
-        except Exception:
-            pass
-
-    def _repeat(self):
-        while not self.stop.wait(KEEPALIVE_S):
-            self._send()
-
-    def __enter__(self):
-        self._send()
-        self.thread.start()
-        return self
-
-    def __exit__(self, *exc):
-        self.stop.set()
-        self.thread.join()
-        return False
 
 # A speaker counts as talking where the model's probability exceeds this: the
 # model card's and transformers' default, and what the measurement used.
@@ -173,13 +130,17 @@ def nemotron_proc_entrypoint(args: dict, q):
 
         state.update('model_loading', device=device)
         source = model_path()
-        with Progress(q) as progress:
-            plog("info", f"Using {device}")
+        plog("info", f"Using {device}")
+        with DiarizationProgress(q) as progress:
             speaker_dicts, probabilities = _diarize(source, audio_file, device, state, progress)
+            result = {
+                "type": "result", "ok": True, "segments": turns(speaker_dicts),
+                "extensions": {EXTENSION_KEY: {"probabilities": encode_probabilities(
+                    probabilities, [label(k) for k in range(probabilities.shape[1])],
+                )}},
+            }
             progress(100)
-        q.put({"type": "result", "ok": True, "segments": turns(speaker_dicts),
-               "extensions": {EXTENSION_KEY: {"probabilities": encode_probabilities(
-                   probabilities, [label(k) for k in range(probabilities.shape[1])])}}})
+        q.put(result)
     except Exception as e:
         try:
             q.put(state.failure(e))
@@ -187,9 +148,34 @@ def nemotron_proc_entrypoint(args: dict, q):
             pass
 
 
+def _predict_logits(model, inputs, progress):
+    """Report blocks from the model's existing offline forward pass."""
+    classifier = getattr(model, "classifier", None)
+    chunk_length = getattr(model.config, "chunk_length", 0)
+    subsampling = getattr(getattr(model.config, "audio_config", None), "subsampling_factor", 0)
+    total_frames = inputs["input_features"].shape[1]
+    if classifier is None or not (chunk_length and subsampling and total_frames):
+        return model(**inputs).logits
+
+    frames_per_chunk = chunk_length * subsampling
+    processed_frames = 0
+
+    def report_chunk(_module, _args, _output):
+        # The offline forward calls the classifier once per block. Context and
+        # cached frames are extra inputs, so use the configured block length.
+        nonlocal processed_frames
+        processed_frames = min(total_frames, processed_frames + frames_per_chunk)
+        progress(FEATURES_PCT + (FORWARD_PCT - FEATURES_PCT) * processed_frames // total_frames)
+
+    hook = classifier.register_forward_hook(report_chunk)
+    try:
+        return model(**inputs).logits
+    finally:
+        hook.remove()
+
+
 def _diarize(source, audio_file, device, state, progress):
-    """The turns and the per-frame speaker probabilities of a recording, the
-    features reported as the first FEATURES_PCT of the progress."""
+    """Return speaker intervals and per-frame speaker probabilities."""
     import numpy as np
     import torch
     from transformers import AutoModelForAudioFrameClassification, AutoProcessor
@@ -214,7 +200,7 @@ def _diarize(source, audio_file, device, state, progress):
     # speaker cache inside the model, so there is no length limit.
     state.update('diarization')
     with torch.inference_mode():
-        logits = model(**inputs).logits
+        logits = _predict_logits(model, inputs, progress)
     mask = inputs.attention_mask
     del inputs  # the whole recording's features, on the device
     speaker_dicts = processor.extract_speaker_dict(logits, mask, threshold=THRESHOLD)[0]

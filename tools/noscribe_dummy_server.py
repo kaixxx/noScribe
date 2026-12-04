@@ -360,8 +360,9 @@ class DummyInferenceHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _diarization_events(_fields: dict[str, str]) -> list[dict[str, Any]]:
         return [
-            {"type": "progress", "step": "segmentation", "pct": 50},
-            {"type": "progress", "step": "embeddings", "pct": 100},
+            {"type": "progress", "step": "diarization", "pct": 0},
+            {"type": "progress", "step": "diarization", "pct": 50},
+            {"type": "progress", "step": "diarization", "pct": 100},
             {
                 "type": "result",
                 "ok": True,

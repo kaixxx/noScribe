@@ -73,7 +73,7 @@ def _remote_server():
                 ]
             elif self.path == "/v1/audio/diarizations":
                 events = [
-                    {"type": "progress", "step": "segmentation", "pct": 50},
+                    {"type": "progress", "step": "diarization", "pct": 50},
                     {
                         "type": "result",
                         "ok": True,
@@ -317,7 +317,7 @@ def test_remote_http_plugin_maps_diarization_seconds_to_milliseconds(tmp_path):
         )
         plugin.close()
 
-    assert progress == [("segmentation", 50)]
+    assert progress == [("diarization", 50)]
     assert segments[0].start_ms == 500
     assert segments[0].end_ms == 1750
     assert segments[0].label == "SPEAKER_00"

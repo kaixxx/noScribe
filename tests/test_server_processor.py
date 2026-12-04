@@ -50,7 +50,7 @@ class FakeRegistry:
 
     def diarize(self, request, **callbacks):
         self.calls.append(("diarization", request))
-        callbacks["on_progress"]("segmentation", 50)
+        callbacks["on_progress"]("diarization", 50)
         return DiarizationResult((DiarizationSegment(500, 1750, "SPEAKER_00"),), {"test": {"evidence": [0.9]}})
 
     def transcribe(self, request, **callbacks):
@@ -175,6 +175,10 @@ def test_processor_runs_diarization_then_transcription_with_one_audio(tmp_path):
     assert registry.calls[1][1].diarization.segments[0].start_ms == 500
     assert not source.with_suffix(".wav").exists()
     assert [event["type"] for event in events].count("task_result") == 2
+    assert {
+        "type": "progress", "task_index": 0, "operation": "diarization",
+        "step": "diarization", "pct": 50,
+    } in events
     diarization_result = next(
         event for event in events if event["type"] == "task_result"
         and event["operation"] == "diarization"

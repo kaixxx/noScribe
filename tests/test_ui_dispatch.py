@@ -73,6 +73,7 @@ def test_background_progress_messages_replace_one_line_atomically():
     app = _app_stub()
     app.log_textbox = FakeTextbox()
     app.log_len = len(app.log_textbox.text)
+    app._screen_log_line_live = True
     app.log_file = None
 
     worker = threading.Thread(target=lambda: (
@@ -180,3 +181,23 @@ def test_progress_lines_from_worker_replace_each_other():
         app._ui_tasks.get_nowait()()
 
     assert app.log_textbox.text == "Speaker identification\nsegmentation: 20%"
+
+
+def test_log_message_after_live_progress_starts_a_new_line(capsys):
+    app = _app_stub()
+    app.log_file = io.StringIO()
+    app.log_len = 0
+    app.log_textbox = _FakeLogTextbox()
+
+    app.logr("diarization: 0%")
+    app.logn("Nemotron: Using cpu")
+    app.logr("diarization: 20%")
+    app.logr("diarization: 100%")
+    app.logn()
+
+    assert app.log_textbox.text == "diarization: 0%\nNemotron: Using cpu\ndiarization: 100%\n"
+    assert app.log_len == len(app.log_textbox.text)
+    assert app.log_file.getvalue().splitlines() == [
+        "diarization: 0%", "Nemotron: Using cpu", "diarization: 20%", "diarization: 100%", "",
+    ]
+    assert "diarization: 0%\nNemotron: Using cpu\n" in capsys.readouterr().out

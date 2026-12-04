@@ -2,8 +2,11 @@ import contextlib
 import os
 import platform
 import sys
+from functools import partial
+
 from ...worker_errors import WorkerState
 from ..diarization_audio import load_waveform, select_device
+from ..diarization_progress import DiarizationProgress
 
 if sys.version_info >= (3, 12):
     import importlib.resources as impres
@@ -37,11 +40,21 @@ def hide_speechbrain():
             sys.modules["speechbrain"] = previous_speechbrain
 
 
+def _report_progress(progress, step_name, step_artifact, file=None, total=None, completed=None):
+    """Translate PyAnnote's phase callback into overall diarization progress."""
+    fraction = min(1.0, max(0.0, completed / total)) if total and completed is not None else 1.0
+    if step_name == "segmentation":
+        progress(30 * fraction)
+    elif step_name == "embeddings":
+        # Clustering and preparing the result still follow the embeddings.
+        progress(min(99, 30 + 70 * fraction))
+
+
 def pyannote_proc_entrypoint(args: dict, q):
     """Runs diarization in a child process and streams progress/logs.
     Messages:
       {"type":"log","level":"info|warn|error|debug","msg":str}
-      {"type":"progress","step":str,"pct":int}
+      {"type":"progress","step":"diarization","pct":int}
       {"type":"result","ok":True,"segments":[{"start":ms,"end":ms,"label":str}]}
       {"type":"state","device":str|None,"stage":str}
       Failed results include the structured fields from worker_errors.error_result.
@@ -83,27 +96,6 @@ def pyannote_proc_entrypoint(args: dict, q):
             except Exception:
                 pass
 
-        class SimpleProgressHook:
-            def __init__(self):
-                self.step_name = None
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-            def __call__(self, step_name, step_artifact, file=None, total=None, completed=None):
-                if completed is None:
-                    completed = total = 1
-                pct = int(completed / total * 100) if total else 100
-                if pct > 100:
-                    pct = 100
-                try:
-                    q.put({"type": "progress", "step": str(step_name), "pct": pct})
-                except Exception:
-                    pass
-
         audio_file = args.get("audio_path")
         num_speakers = args.get("num_speakers")
         if not os.path.exists(audio_file):
@@ -113,30 +105,32 @@ def pyannote_proc_entrypoint(args: dict, q):
         
         state.update('device_selection')
         device = select_device(args.get('device'))
-
-        state.update('model_loading', device=device)
-        with impres.as_file((impres.files(__package__) / "model")) as mypath, hide_speechbrain():
-            pipeline = Pipeline.from_pretrained(mypath)
-        state.update('audio_loading')
-        waveform, sample_rate = load_waveform(audio_file)
-        state.update('device_transfer')
-        pipeline.to(torch.device(device))
         plog("info", f"using {device}")
 
-        seg_list = []
-        state.update('diarization')
-        with SimpleProgressHook() as hook:
+        with DiarizationProgress(q) as progress:
+            state.update('model_loading', device=device)
+            with impres.as_file((impres.files(__package__) / "model")) as mypath, hide_speechbrain():
+                pipeline = Pipeline.from_pretrained(mypath)
+            state.update('audio_loading')
+            waveform, sample_rate = load_waveform(audio_file)
+            state.update('device_transfer')
+            pipeline.to(torch.device(device))
+
+            state.update('diarization')
+            hook = partial(_report_progress, progress)
             if num_speakers is not None:
                 diarization = pipeline({"waveform": waveform, "sample_rate": sample_rate}, hook=hook, num_speakers=num_speakers)
             else:
                 diarization = pipeline({"waveform": waveform, "sample_rate": sample_rate}, hook=hook)
 
-        for turn, speaker in diarization.speaker_diarization:
-            seg_list.append({
-                'start': int(turn.start * 1000),
-                'end': int(turn.end * 1000),
-                'label': speaker,
-            })
+            seg_list = []
+            for turn, speaker in diarization.speaker_diarization:
+                seg_list.append({
+                    'start': int(turn.start * 1000),
+                    'end': int(turn.end * 1000),
+                    'label': speaker,
+                })
+            progress(100)
 
         try:
             q.put({"type": "result", "ok": True, "segments": seg_list})

@@ -983,6 +983,9 @@ def _gui_error_message(error: BaseException, fallback: str | None = None) -> str
 
 
 class App(ctk.CTk):
+    _console_log_line_live = False
+    _screen_log_line_live = False
+
     def __init__(self):
         super().__init__()
 
@@ -2561,7 +2564,10 @@ class App(ctk.CTk):
         # Handle screen logging if requested and textbox exists
         if where != 'file': 
             if txt[:-1] != t('welcome_instructions'):
-                print(txt, end='')            
+                if self._console_log_line_live and not txt.startswith('\n'):
+                    print()
+                print(txt, end='')
+                self._console_log_line_live = False
             if not getattr(self, '_headless', False):
                 # partial binds the text now: the file part below rewrites txt,
                 # and from a worker thread this runs later, on the UI thread.
@@ -2584,7 +2590,7 @@ class App(ctk.CTk):
                 import sys
                 print(f"Critical error - both screen and file logging failed: {str(e)}\nOriginal error: {txt}\nOriginal traceback:\n{tb}", file=sys.stderr)
 
-    def _append_log_text(self, txt, tags, link, tb, where):
+    def _append_log_text(self, txt, tags, link, tb, where, *, live=False):
         if not hasattr(self, 'log_textbox') or not self.log_textbox.winfo_exists():
             return
         try:
@@ -2596,9 +2602,14 @@ class App(ctk.CTk):
             if link:
                 # A single tag comes as a string ('error'), several as a list.
                 tags = ([tags] if isinstance(tags, str) else tags) + self.hyperlink.add(partial(self.openLink, link))
+            if not txt.startswith('\n') and (self._screen_log_line_live
+                    or (live and self.log_textbox.get('end-1c linestart', 'end-1c'))):
+                self.log_textbox.insert(tk.END, '\n')
+                self.log_len += 1
             self.log_textbox.insert(tk.END, txt, tags)
             self.log_textbox.yview_moveto(1)
             self.log_len += len(txt)
+            self._screen_log_line_live = live
             self.log_textbox.configure(state=tk.DISABLED)
         except Exception as e:
             if where == 'both':
@@ -2612,12 +2623,14 @@ class App(ctk.CTk):
         if not hasattr(self, 'log_textbox') or not self.log_textbox.winfo_exists():
             return
         try:
-            self.log_textbox.configure(state=tk.NORMAL)
-            previous = self.log_textbox.get("end-1c linestart", "end-1c")
-            self.log_textbox.delete("end-1c linestart", "end-1c")
-            self.log_len = max(0, self.log_len - len(previous))
-            self.log_textbox.configure(state=tk.DISABLED)
-            self._append_log_text(txt, tags, link, tb, where)
+            if self._screen_log_line_live:
+                self.log_textbox.configure(state=tk.NORMAL)
+                previous = self.log_textbox.get("end-1c linestart", "end-1c")
+                self.log_textbox.delete("end-1c linestart", "end-1c")
+                self.log_len = max(0, self.log_len - len(previous))
+                self.log_textbox.configure(state=tk.DISABLED)
+                self._screen_log_line_live = False
+            self._append_log_text(txt, tags, link, tb, where, live=True)
         except Exception as error:
             if where == 'both':
                 self.log(
@@ -2630,15 +2643,16 @@ class App(ctk.CTk):
         self.log(f'{txt}\n', tags, where, link, tb)
 
     def logr(self, txt: str = '', tags: list = [], where: str = 'both', link:str = '', tb: str = '') -> None:
-        """ Replace the last line of the log """
+        """ Update the live log line. """
         if where != 'file':
             print(f'\r{txt}', end='')
+            self._console_log_line_live = True
             if not getattr(self, '_headless', False):
                 self._dispatch_ui(
                     lambda: self._replace_log_text(txt, tags, link, tb, where)
                 )
         if where != 'screen':
-            self.log(txt, tags, 'file', link, tb)
+            self.logn(txt, tags, 'file', link, tb)
 
     def create_default_transcript_names(self, dir=None):
         self.transcript_files_list = []
@@ -4106,20 +4120,7 @@ class App(ctk.CTk):
             elif event_type == 'progress' and event.get('pct') is not None:
                 percent = float(event['pct'])
                 if operation == 'diarization':
-                    step = str(event.get('step') or '')
-                    self.logr(f'{step}: {int(percent)}%')
-                    if step == 'segmentation':
-                        self.set_progress(
-                            2,
-                            percent * 0.3,
-                            _job_speaker_setting(job),
-                        )
-                    elif step == 'embeddings':
-                        self.set_progress(
-                            2,
-                            30 + (percent * 0.7),
-                            _job_speaker_setting(job),
-                        )
+                    self._update_diarization_progress(str(event.get('step') or ''), percent, job)
                 elif operation == 'transcription':
                     self.set_progress(3, percent, _job_speaker_setting(job))
 
@@ -4154,6 +4155,11 @@ class App(ctk.CTk):
                 and len({segment.label for segment in diarization}) >= 8):
             self.logn(t('nemotron_all_speakers'), 'highlight')
 
+    def _update_diarization_progress(self, step: str, percent: float, job):
+        if step == 'diarization':
+            self.logr(f'{step}: {int(percent)}%')
+            self.set_progress(2, percent, _job_speaker_setting(job))
+
     def _run_diarize_subprocess(self, tmp_audio_file: str, job):
         """Run the selected diarization backend."""
         engine = self._diarization_engine(job)
@@ -4169,20 +4175,11 @@ class App(ctk.CTk):
         def log_message(level: str, message: str) -> None:
             self.logn(f'{name}: {message}', where='both' if level == 'info' else 'file')
 
-        def update_progress(step: str, percent: int) -> None:
-            self.logr(f'{step}: {percent}%')
-            if step == 'segmentation':
-                self.set_progress(2, percent * 0.3, _job_speaker_setting(job))
-            elif step == 'diarization':
-                self.set_progress(2, percent, _job_speaker_setting(job))
-            elif step == 'embeddings':
-                self.set_progress(2, 30 + (percent * 0.7), _job_speaker_setting(job))
-
         try:
             return self.inference_backend.diarize(
                 request,
                 on_log=log_message,
-                on_progress=update_progress,
+                on_progress=lambda step, percent: self._update_diarization_progress(step, percent, job),
                 is_cancelled=lambda: self.cancel,
                 **({'device_override': 'cpu'} if cpu_retry else {}),
             )
