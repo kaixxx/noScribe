@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from noScribe.http_api_protocol import NOSCRIBE_HTTP_API_PROTOCOL_VERSION
+from noScribe.http_api_protocol import NOSCRIBE_HTTP_API_PROTOCOL_VERSION, OPUS_UPLOAD_FEATURE
 from noScribe.inference import (
     DiarizationRequest,
     InferenceCancelled,
@@ -138,8 +138,11 @@ def _profile(url, **overrides):
 
 @contextmanager
 def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
-                     evidence=((0.9,),), failure=None):
+                     evidence=((0.9,),), failure=None, opus=False):
     received = []
+    features = ["queued_workflows"]
+    if opus:
+        features.append(OPUS_UPLOAD_FEATURE)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -150,7 +153,7 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                 self._json(200, {
                     "protocol_version": api_version,
                     "server_version": "workflow-test",
-                    "features": ["queued_workflows"],
+                    "features": features,
                     "data": [
                         {
                             "id": "local-whisper/precise",
@@ -413,12 +416,22 @@ def test_remote_model_catalog_can_be_refreshed_without_recreating_plugin():
     assert [model.ref.model_id for model in plugin.list_models()] == ["new-model"]
 
 
-def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(tmp_path):
-    audio_path = tmp_path / "audio.flac"
-    audio_path.write_bytes(b"fLaC-workflow-audio")
-
-    with _workflow_server() as (url, received):
-        plugin = RemoteHttpPlugin(_profile(url))
+@pytest.mark.parametrize(
+    ("compression", "supports_opus", "suffix", "content_type"),
+    [
+        (False, True, ".flac", "audio/flac"),
+        (True, False, ".flac", "audio/flac"),
+        (True, True, ".opus", "audio/ogg"),
+    ],
+)
+def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(
+    tmp_path, compression, supports_opus, suffix, content_type
+):
+    with _workflow_server(opus=supports_opus) as (url, received):
+        plugin = RemoteHttpPlugin(_profile(url, compression=compression))
+        assert plugin.audio_upload_suffix == suffix
+        audio_path = tmp_path / f"audio{suffix}"
+        audio_path.write_bytes(b"workflow-audio")
         events = []
         streamed_segments = []
         streamed_diarization = []
@@ -455,6 +468,7 @@ def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(tmp_path):
     assert len(reservations) == 1
     assert len(uploads) == 1
     reservation = json.loads(reservations[0][3])
+    assert reservation["audio"]["filename"] == f"audio{suffix}"
     assert [task["type"] for task in reservation["tasks"]] == [
         "diarization", "transcription"
     ]
@@ -462,6 +476,7 @@ def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(tmp_path):
     assert reservation["tasks"][1]["options"]["include_disfluencies"] is True
     assert reservation["tasks"][1]["options"]["extensions"] == {"test-backend": {"custom_option": 2}}
     assert uploads[0][3] == audio_path.read_bytes()
+    assert uploads[0][2]["Content-Type"] == content_type
     assert uploads[0][2]["X-noScribe-Job-Token"] == "job-secret"
     assert result.transcription_info.language == "en"
     assert result.transcription_segments[0].text == "Hello"

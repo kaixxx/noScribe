@@ -22,7 +22,11 @@ from ...inference import (
     TranscriptionInfo,
     TranscriptionSegment,
 )
-from ...http_api_protocol import NOSCRIBE_HTTP_API_PROTOCOL_VERSION
+from ...http_api_protocol import (
+    AUDIO_UPLOAD_CONTENT_TYPES,
+    NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
+    OPUS_UPLOAD_FEATURE,
+)
 from ...models import ModelDescriptor, ModelRef
 from ..manifest import PLUGIN_PROTOCOL_VERSION, PluginManifest
 from ..protocol import validate_worker_event
@@ -83,6 +87,7 @@ class RemoteHttpPlugin:
         self._active_job_token: str | None = None
         self._models, server_version, features = self._fetch_models()
         self.supports_workflows = "queued_workflows" in features
+        self.supports_opus_upload = OPUS_UPLOAD_FEATURE in features
         capabilities = frozenset(
             capability
             for model in self._models
@@ -105,6 +110,13 @@ class RemoteHttpPlugin:
         with self._models_lock:
             return list(self._models)
 
+    @property
+    def audio_upload_suffix(self) -> str:
+        with self._models_lock:
+            if self.profile.compression and self.supports_workflows and self.supports_opus_upload:
+                return ".opus"
+            return ".flac"
+
     def refresh_models(self) -> None:
         """Advertise only models confirmed by the latest discovery request."""
         try:
@@ -115,6 +127,7 @@ class RemoteHttpPlugin:
             with self._models_lock:
                 self._models = []
                 self.supports_workflows = False
+                self.supports_opus_upload = False
                 self.manifest = replace(self.manifest, capabilities=frozenset())
             raise
         capabilities = frozenset(
@@ -123,6 +136,7 @@ class RemoteHttpPlugin:
         with self._models_lock:
             self._models = models
             self.supports_workflows = "queued_workflows" in features
+            self.supports_opus_upload = OPUS_UPLOAD_FEATURE in features
             self.manifest = replace(
                 self.manifest,
                 version=server_version,
@@ -301,10 +315,14 @@ class RemoteHttpPlugin:
                 "Remote server does not support queued workflows."
             )
         path = Path(request.audio_path)
-        if path.suffix.casefold() != ".flac":
+        suffix = path.suffix.casefold()
+        content_type = AUDIO_UPLOAD_CONTENT_TYPES.get(suffix)
+        if content_type is None:
             raise InferenceWorkerError(
-                "Remote inference requires a locally prepared FLAC audio file."
+                "Remote inference requires a locally prepared FLAC or Opus audio file."
             )
+        if suffix == ".opus" and not self.supports_opus_upload:
+            raise InferenceWorkerError("Remote server does not support Opus uploads.")
         tasks = []
         if request.diarization is not None:
             options = {}
@@ -394,7 +412,7 @@ class RemoteHttpPlugin:
                     f"{self.profile.url}/v1/audio/jobs/{job_id}/audio",
                     headers={
                         **self._job_headers(job_token),
-                        "Content-Type": "audio/flac",
+                        "Content-Type": content_type,
                         "Content-Length": str(path.stat().st_size),
                     },
                     data=audio_stream,

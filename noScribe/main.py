@@ -583,11 +583,11 @@ def select_diarization_model(inference_backend, transcription_model: ModelRef) -
     return ModelRef(backend, "default")
 
 
-def model_uses_remote_backend(inference_backend, model: ModelRef) -> bool:
-    return (
-        inference_backend.get(model.backend_id).manifest.execution.type
-        is ExecutionType.REMOTE
-    )
+def remote_audio_suffix(inference_backend, model: ModelRef) -> str | None:
+    backend = inference_backend.get(model.backend_id)
+    if backend.manifest.execution.type is ExecutionType.REMOTE:
+        return getattr(backend, 'audio_upload_suffix', '.flac')
+    return None
 
 
 def _backend_configuration_busy(app) -> bool:
@@ -1629,14 +1629,25 @@ class App(ctk.CTk):
         enabled_checkbox.grid(
             row=3, column=1, padx=(0, 15), pady=(12, 8), sticky='w'
         )
+        compression_var = tk.BooleanVar(value=False)
+        compression_checkbox = ctk.CTkCheckBox(
+            right,
+            text=t('server_manager_compression'),
+            variable=compression_var,
+            onvalue=True,
+            offvalue=False,
+        )
+        compression_checkbox.grid(
+            row=4, column=1, padx=(0, 15), pady=(4, 8), sticky='w'
+        )
 
         status_label = ctk.CTkLabel(
             right, text='', anchor='w', justify='left', wraplength=430
         )
         status_label.grid(
-            row=4, column=0, columnspan=2, padx=15, pady=(12, 5), sticky='ew'
+            row=5, column=0, columnspan=2, padx=15, pady=(12, 5), sticky='ew'
         )
-        right.grid_rowconfigure(4, weight=1)
+        right.grid_rowconfigure(5, weight=1)
 
         current_id: str | None = None
         visible_profiles: list[RemoteBackendProfile] = []
@@ -1662,6 +1673,7 @@ class App(ctk.CTk):
             set_entry(fields['url'], profile.url if profile else '')
             set_entry(fields['api_key'], profile.api_key if profile else '')
             enabled_var.set(profile.enabled if profile else True)
+            compression_var.set(profile.compression if profile else False)
             changing_form = False
             form_dirty = False
             status_label.configure(text='')
@@ -1705,6 +1717,7 @@ class App(ctk.CTk):
                 'name': name,
                 'driver': NOSCRIBE_HTTP_DRIVER,
                 'enabled': bool(enabled_var.get()),
+                'compression': bool(compression_var.get()),
                 'url': fields['url'].get().strip(),
                 'api_key': fields['api_key'].get().strip(),
             }, source=existing.source if existing is not None else None)
@@ -1881,9 +1894,13 @@ class App(ctk.CTk):
                 try:
                     plugin = RemoteHttpPlugin(profile)
                     count = len(plugin.list_models())
+                    compression_unavailable = (
+                        profile.compression and plugin.audio_upload_suffix != '.opus'
+                    )
                     error = None
                 except Exception as caught:
                     count = 0
+                    compression_unavailable = False
                     error = caught
                     print(
                         f"Could not test remote backend {profile.name!r}: {caught}",
@@ -1901,13 +1918,14 @@ class App(ctk.CTk):
                     if not dlg.winfo_exists():
                         return
                     test_button.configure(state=tk.NORMAL)
-                    status_label.configure(
-                        text=(
-                            t('server_manager_test_ok', count=count)
-                            if error is None
-                            else t('server_manager_test_failed', error=str(error))
-                        )
+                    message = (
+                        t('server_manager_test_ok', count=count)
+                        if error is None
+                        else t('server_manager_test_failed', error=str(error))
                     )
+                    if compression_unavailable:
+                        message += '\n' + t('server_manager_compression_unavailable')
+                    status_label.configure(text=message)
 
                 self._dispatch_ui(finish_test)
 
@@ -1919,11 +1937,12 @@ class App(ctk.CTk):
             entry.bind('<KeyRelease>', mark_dirty, add='+')
             entry.bind('<FocusOut>', save_on_focus_out, add='+')
 
-        def enabled_changed() -> None:
+        def checkbox_changed() -> None:
             mark_dirty()
             persist_profile(show_error=True)
 
-        enabled_checkbox.configure(command=enabled_changed)
+        enabled_checkbox.configure(command=checkbox_changed)
+        compression_checkbox.configure(command=checkbox_changed)
 
         ctk.CTkButton(left, text='+', width=42, command=add_profile).grid(
             row=2, column=0, padx=(10, 4), pady=(5, 10), sticky='w'
@@ -3152,18 +3171,21 @@ class App(ctk.CTk):
         self.update_queue_table()
         
         tmpdir = TemporaryDirectory('noScribe')
-        remote_audio = model_uses_remote_backend(
+        transcription_suffix = remote_audio_suffix(
             self.inference_backend, job.transcription_model
-        ) or (
-            job.diarization_enabled
-            and model_uses_remote_backend(
+        )
+        diarization_suffix = (
+            remote_audio_suffix(
                 self.inference_backend, job.diarization_model
             )
+            if job.diarization_enabled else None
         )
         tmp_audio_file = os.path.join(tmpdir.name, 'tmp_audio.wav')
-        tmp_remote_audio_file = (
-            os.path.join(tmpdir.name, 'tmp_audio.flac') if remote_audio else None
-        )
+        remote_audio_files = {
+            suffix: os.path.join(tmpdir.name, f'tmp_audio{suffix}')
+            for suffix in (transcription_suffix, diarization_suffix)
+            if suffix is not None
+        }
         orig_transcript_file = job.transcript_file
         speaker_setting = _job_speaker_setting(job)
         timestamp_interval = int(get_config('timestamp_interval', 60_000))
@@ -3255,11 +3277,12 @@ class App(ctk.CTk):
                         )
                     )
 
-                if tmp_remote_audio_file:
+                for suffix, remote_audio_file in remote_audio_files.items():
                     try:
-                        self._ffmpeg_proc = audio.convert.ToFlac(
+                        converter = audio.convert.ToOpus if suffix == '.opus' else audio.convert.ToFlac
+                        self._ffmpeg_proc = converter(
                             Path(tmp_audio_file),
-                            Path(tmp_remote_audio_file),
+                            Path(remote_audio_file),
                             force=True,
                         )
                         self._ffmpeg_proc.open()
@@ -3376,13 +3399,8 @@ class App(ctk.CTk):
 
                         while not remote_workflow_pending:
                             try:
-                                diarization_audio = (
-                                    tmp_remote_audio_file
-                                    if model_uses_remote_backend(
-                                        self.inference_backend,
-                                        job.diarization_model,
-                                    )
-                                    else tmp_audio_file
+                                diarization_audio = remote_audio_files.get(
+                                    diarization_suffix, tmp_audio_file
                                 )
                                 diarization_result = self._run_diarize_subprocess(
                                     diarization_audio, job
@@ -3774,13 +3792,8 @@ class App(ctk.CTk):
                             pass
                     
                     try:
-                        transcription_audio = (
-                            tmp_remote_audio_file
-                            if model_uses_remote_backend(
-                                self.inference_backend,
-                                job.transcription_model,
-                            )
-                            else tmp_audio_file
+                        transcription_audio = remote_audio_files.get(
+                            transcription_suffix, tmp_audio_file
                         )
                         if remote_workflow_pending:
                             remote_workflow_result = self._run_remote_workflow(
@@ -3801,8 +3814,7 @@ class App(ctk.CTk):
                             info = self._run_whisper_subprocess_stream(
                                 transcription_audio, job, on_segment,
                                 diarization=diarization_result,
-                                **({'on_reset': reset_transcript} if model_uses_remote_backend(
-                                    self.inference_backend, job.transcription_model) else {}),
+                                **({'on_reset': reset_transcript} if transcription_suffix else {}),
                             )
                         if first_segment:
                             raise ValueError(t('err_empty_transcript'))

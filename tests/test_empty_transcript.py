@@ -89,7 +89,7 @@ def test_combined_workflow_handles_empty_and_valid_results(app, tmp_path, monkey
     job = _job(tmp_path, detection="auto")
     job.transcription_model = ModelRef("test-server", "whisper")
     job.diarization_model = ModelRef("test-server", "pyannote")
-    monkeypatch.setattr(m, "model_uses_remote_backend", lambda *args: True)
+    monkeypatch.setattr(m, "remote_audio_suffix", lambda *args: ".flac")
     app.queue.add_job(job)
     app.transcription_worker()
 
@@ -225,7 +225,7 @@ def test_local_cpu_retry_restarts_document_and_next_job_uses_gpu(app, tmp_path, 
 
 @pytest.mark.parametrize('combined', [False, True])
 def test_remote_cpu_retry_replaces_partial_document(app, tmp_path, monkeypatch, combined):
-    monkeypatch.setattr(m, 'model_uses_remote_backend', lambda *args: True)
+    monkeypatch.setattr(m, 'remote_audio_suffix', lambda *args: '.flac')
     monkeypatch.setattr(app.inference_backend, 'supports_workflow', lambda *args: combined)
     monkeypatch.setattr(app.inference_backend, 'get_model', lambda ref: SimpleNamespace(engine='pyannote'))
 
@@ -257,7 +257,7 @@ def test_remote_cpu_retry_replaces_partial_document(app, tmp_path, monkeypatch, 
 @pytest.mark.parametrize("overlapping", [True, False])
 @pytest.mark.parametrize("remote", [False, True])
 def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, monkeypatch, overlapping, remote):
-    monkeypatch.setattr(m, 'model_uses_remote_backend', lambda *args: remote)
+    monkeypatch.setattr(m, 'remote_audio_suffix', lambda *args: '.flac' if remote else None)
     progress = []
     monkeypatch.setattr(app, 'set_progress', lambda step, value, *_: progress.append((step, value)))
     diarization = DiarizationResult((

@@ -56,6 +56,8 @@ en:
   server_manager_url: 'Server URL:'
   server_manager_api_key: 'API key:'
   server_manager_enabled: 'Enabled'
+  server_manager_compression: 'Compression (Opus, 48 kbit/s)'
+  server_manager_compression_unavailable: 'This server does not support Opus uploads. noScribe will use FLAC.'
   server_manager_disabled_suffix: ' (disabled)'
   server_manager_delete: 'Delete'
   server_manager_close: 'Close'

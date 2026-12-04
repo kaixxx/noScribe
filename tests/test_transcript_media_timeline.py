@@ -10,11 +10,11 @@ from noScribe.inference import (
 )
 
 
-@pytest.mark.parametrize("workflow", [False, True])
+@pytest.mark.parametrize("transport", [None, ".flac", ".opus"])
 @pytest.mark.parametrize("suffix", ["html", "txt", "vtt"])
 @pytest.mark.parametrize("detection", ["none", "auto"])
 def test_transcript_uses_actual_converted_media_position(
-    monkeypatch, tmp_path, delayed_audio_video, suffix, detection, workflow
+    monkeypatch, tmp_path, delayed_audio_video, suffix, detection, transport
 ):
     monkeypatch.setattr(m, "config_dir", str(tmp_path))
     monkeypatch.setattr(m, "config", {})
@@ -42,15 +42,15 @@ def test_transcript_uses_actual_converted_media_position(
     monkeypatch.setattr(app, "_run_diarize_subprocess", lambda *args: [
         DiarizationSegment(1000, 1500, "SPEAKER_00")
     ])
-    if workflow and detection == "auto":
+    if transport and detection == "auto":
         job.transcription_model = ModelRef("test-server", "whisper")
         job.diarization_model = ModelRef("test-server", "nemotron")
-        monkeypatch.setattr(m, "model_uses_remote_backend", lambda *args: True)
+        monkeypatch.setattr(m, "remote_audio_suffix", lambda *args: transport)
         monkeypatch.setattr(app.inference_backend, "supports_workflow", lambda *args: True)
         monkeypatch.setattr(app.inference_backend, "get_model", lambda ref: SimpleNamespace(engine="nemotron"))
 
         def run_workflow(request, **callbacks):
-            assert request.audio_path.endswith(".flac")
+            assert request.audio_path.endswith(transport)
             callbacks["on_diarization_result"]([
                 DiarizationSegment(1000, 1500, "SPEAKER_00")
             ])

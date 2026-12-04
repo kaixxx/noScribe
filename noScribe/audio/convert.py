@@ -264,3 +264,11 @@ class ToFlac(ToWav):
     output_rate = 16000
     output_layout = "mono"
     output_bit_rate = None
+
+
+class ToOpus(ToWav):
+    """Encode mono Opus in an Ogg container for compressed uploads."""
+
+    output_format = "ogg"
+    output_codec = "libopus"
+    output_bit_rate = 48_000

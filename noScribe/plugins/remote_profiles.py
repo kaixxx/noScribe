@@ -33,6 +33,7 @@ class RemoteBackendProfile:
     api_key: str
     enabled: bool = True
     source: Path | None = None
+    compression: bool = False
 
     @classmethod
     def from_mapping(
@@ -67,6 +68,9 @@ class RemoteBackendProfile:
         enabled = value.get("enabled", True)
         if not isinstance(enabled, bool):
             raise ValueError("Remote backend field 'enabled' must be a boolean.")
+        compression = value.get("compression", False)
+        if not isinstance(compression, bool):
+            raise ValueError("Remote backend field 'compression' must be a boolean.")
 
         return cls(
             id=profile_id,
@@ -76,6 +80,7 @@ class RemoteBackendProfile:
             api_key=api_key,
             enabled=enabled,
             source=source,
+            compression=compression,
         )
 
 
@@ -155,6 +160,7 @@ def save_remote_profile(
         "name": profile.name,
         "driver": profile.driver,
         "enabled": profile.enabled,
+        "compression": profile.compression,
         "url": profile.url,
         "api_key": profile.api_key,
     }

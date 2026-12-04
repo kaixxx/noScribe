@@ -127,6 +127,7 @@ id: ifs-server
 name: IfS-Server
 driver: noscribe-http-v1
 enabled: true
+compression: false
 url: https://noscribe.example.org
 api_key: secret
 ```
@@ -141,6 +142,9 @@ text, so profile files must be protected like other credentials.
 
 The desktop GUI exposes these files through **Add or manage server...** at the
 end of the model menu. It can create, edit, enable, test, and delete profiles.
+The **Compression** checkbox stores `compression: true` in the profile and
+selects mono Opus at 48 kbit/s when the server advertises `opus_upload`.
+The default is FLAC. Older servers continue to receive FLAC.
 Changes are synchronized with the backend registry immediately; profile
 changes are blocked while an inference backend is active.
 
@@ -212,7 +216,7 @@ Servers that advertise the `queued_workflows` feature use a two-phase job
 protocol. `POST /v1/audio/jobs` reserves an atomic list of transcription and/or
 diarization tasks without uploading audio. The client polls the returned job
 with its short-lived capability token. Only after the state changes to
-`ready_for_upload` does it send the raw FLAC body to the job's `/audio`
+`ready_for_upload` does it send the raw FLAC or Ogg Opus body to the job's `/audio`
 endpoint. One workflow therefore uploads its recording exactly once.
 
 The response is an `application/x-ndjson` stream. Worker events include a
