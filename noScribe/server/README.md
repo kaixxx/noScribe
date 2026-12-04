@@ -34,10 +34,9 @@ cp noscribe-server.example.yml /etc/noscribe/server.yml
 python -m noScribe.server --config /etc/noscribe/server.yml
 ```
 
-The server is intentionally run from the source checkout and is excluded from
-the PyInstaller desktop bundles.  Updating or operating the centrally managed
-server should therefore not require rebuilding or distributing the desktop
-application.
+The source installation runs the server directly from the checkout.
+PyInstaller desktop bundles omit the server. You can update a centrally
+managed server independently of rebuilding the desktop application.
 
 On Windows, use `requirements_win_cuda.txt` or `requirements_win_cpu.txt`
 instead. No separate server requirements installation is needed.
@@ -77,6 +76,145 @@ such as `force_cpu`, `cpu_threads` and `vad_threshold` are not accepted in the
 server configuration. Restart after editing settings.
 See the [plugin guide](../plugins/README.md) for schema ownership and
 the distinction between configuration and plugin installation.
+
+## Docker on Linux
+
+The CUDA server build targets Linux/amd64 and uses the repository root as its
+build context.
+
+```bash
+git lfs pull
+docker build --platform linux/amd64 -f docker/Dockerfile --target server \
+  --build-arg TORCH_VARIANT=cu128 -t noscribe-server:0.8.0-r1-cuda .
+```
+
+Use the noScribe source version and a new build revision for each image you
+intend to retain. The CUDA Python package set is pinned in
+`docker/requirements-cu128.lock`, with the additional HTTP dependencies pinned in
+`docker/requirements-server.lock`. The latter also needs checking when updating
+the CUDA lock or the FastAPI/Uvicorn requirements. For GPU access, the host
+needs an NVIDIA driver for the RTX 5090 and CUDA 12.8 plus the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+On the RTX 5090, use `local-whisper/precise` for the first GPU smoke test.
+
+The image includes both Whisper variants under `/opt/noscribe/models`
+(`precise/` and `fast/`). The build downloads them at fixed revisions and
+verifies each `model.bin` by SHA-256. It also checks the bundled Nemotron
+checkpoint at `/opt/noscribe/noScribe/plugins/local_nemotron/model`. If the
+checkout contains an LFS pointer, the build fails and asks you to run
+`git lfs pull`. Both plugins load from disk at runtime.
+
+Keep a separate configuration directory per image tag in the deployment
+directory.
+
+```bash
+release=0.8.0-r1-cuda
+mkdir -p "./releases/$release/plugin-settings"
+cp /path/to/noScribe/noscribe-server.example.yml "./releases/$release/server.yml"
+```
+
+Set these values in that `server.yml`. Keep the other limits from the example
+or adapt them to the host and proxy.
+
+```yaml
+host: 127.0.0.1
+port: 8766
+whisper_models_dir: /opt/noscribe/models
+plugin_settings_dir: plugin-settings
+runtime_dir: /run/noscribe-server
+require_tmpfs: true
+```
+
+The image runs `python -m noScribe.server --config /etc/noscribe/server.yml` as
+UID/GID 1000. The whole configuration directory is mounted read-only so the two
+plugin YAML files remain alongside `server.yml`. Make the directories
+traversable and the files readable by UID 1000. To require GPU inference, set
+`device: cuda` in both `plugin-settings/local-whisper.yml` and
+`plugin-settings/local-nemotron.yml`. For additional Whisper models, mount a
+directory of complete CTranslate2 model subdirectories read-only and set
+`whisper_models_dir` to its absolute container path. This replaces the configured
+model list, so include any built-in variants you still want available.
+
+### Reverse proxy on the host
+
+Save this as `compose.yml`. The `gpus` setting requires Docker Compose 2.30 or
+later.
+
+```yaml
+services:
+  noscribe:
+    image: "noscribe-server:${NOSCRIBE_RELEASE:?set NOSCRIBE_RELEASE}"
+    network_mode: host
+    gpus: all
+    volumes:
+      - "./releases/${NOSCRIBE_RELEASE}:/etc/noscribe:ro"
+    tmpfs:
+      - "/run/noscribe-server:rw,noexec,nosuid,nodev,size=4g,mode=0700,uid=1000,gid=1000"
+```
+
+```bash
+export NOSCRIBE_RELEASE=0.8.0-r1-cuda
+docker compose up -d --no-build
+curl -fsS http://127.0.0.1:8766/health
+curl -fsS http://127.0.0.1:8766/v1/models
+```
+
+On Linux, host networking lets the host's authenticated HTTPS proxy reach the
+worker at `http://127.0.0.1:8766`. The worker enforces loopback binding. Publish
+only the HTTPS proxy to the network. The private 4 GiB tmpfs accommodates the
+default 1 GiB FLAC upload plus its decoded 24-hour mono WAV at 16 kHz and 16 bits.
+Adjust the tmpfs size if you increase the upload or duration limits.
+
+### Reverse proxy in Compose
+
+The `compose.proxy.yml` override puts the worker in the proxy's network namespace.
+
+```yaml
+services:
+  noscribe:
+    network_mode: "service:proxy"
+  proxy:
+    image: "${NOSCRIBE_PROXY_IMAGE:?set NOSCRIBE_PROXY_IMAGE}"
+    ports:
+      - "443:443"
+    volumes:
+      - "./proxy/conf.d:/etc/nginx/conf.d:ro"
+      - "./proxy/tls:/etc/nginx/tls:ro"
+```
+
+Set `NOSCRIBE_PROXY_IMAGE` to your versioned Nginx image with
+`auth_request` support. Prepare the HTTPS site, TLS files and authentication
+upstream using the [reverse-proxy example](../../deploy/nginx/noscribe.conf.example).
+Point the authentication subrequest to your actual gateway. Keep `/health`
+internal or apply the same authentication to it before exposing it. Set the
+noScribe upstream to `http://127.0.0.1:8766` and publish only proxy port 443.
+For a direct worker health check in this layout, run the request from inside
+either container.
+
+```bash
+docker compose -f compose.yml -f compose.proxy.yml up -d --no-build
+```
+
+### Rolling back
+
+Retain the previous image and its complete `releases/<tag>/` directory,
+including the plugin YAML files. Wait for active jobs to finish before
+switching `NOSCRIBE_RELEASE` and recreating the worker.
+
+```bash
+export NOSCRIBE_RELEASE=0.8.0-r1-cuda  # use the tag you previously deployed
+docker compose up -d --no-build --force-recreate noscribe
+```
+
+For the shared namespace layout, recreate the worker with both Compose files.
+
+```bash
+docker compose -f compose.yml -f compose.proxy.yml up -d --no-build --force-recreate noscribe
+```
+
+If the proxy is also being replaced, recreate both services together so the
+worker joins the new proxy namespace. Check `/health` and `/v1/models` after the
+switch.
 
 ## Queue and upload protocol
 

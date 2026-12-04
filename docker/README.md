@@ -7,8 +7,9 @@ not wanted. For desktop use, the regular installers from
 [noscribe.de](https://noscribe.de) are the more comfortable choice.
 
 The standalone API server dependencies (`fastapi` and `uvicorn`) are excluded
-from this CLI image, as is PyInstaller. Deploy the API server separately using
-[its deployment guide](../noScribe/server/README.md).
+from the default CLI build, as is PyInstaller. The same Dockerfile has a
+dedicated `server` target. See the [server image guide](../noScribe/server/README.md#docker-on-linux)
+for its build, configuration and deployment.
 
 Everything runs locally inside the container. The image contains the Whisper
 and the Nemotron diarization model, so nothing is downloaded at runtime and no audio leaves
@@ -265,6 +266,7 @@ image built here.
 | `docker/constraints.txt`         | hand-maintained version pins                    |
 | `docker/requirements.lock`       | generated package list of the tested image      |
 | `docker/requirements-cu128.lock` | the same for the GPU (CUDA) variant             |
+| `docker/requirements-server.lock` | additional pinned API dependencies for the CUDA server target |
 | `docker/update-lock.sh`          | regenerates the lock files                      |
 | `.github/workflows/docker-image.yml` | builds, tests and publishes the CPU image   |
 | `docker/image_release.py`        | checks which stable release may publish `latest` |
