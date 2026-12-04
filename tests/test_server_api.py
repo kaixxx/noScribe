@@ -47,10 +47,10 @@ def _client(tmp_path, **config_values):
     return TestClient(create_app(config, processor, scheduler=scheduler)), processor
 
 
-def _reserve(client, payload=b"fLaC-audio"):
+def _reserve(client, payload=b"fLaC-audio", filename="interview.flac"):
     response = client.post("/v1/audio/jobs", json={
         "tasks": [{"type": "transcription", "model": "precise"}],
-        "audio": {"filename": "interview.flac", "size": len(payload)},
+        "audio": {"filename": filename, "size": len(payload)},
     })
     assert response.status_code == 202
     return response.json(), payload
@@ -79,6 +79,28 @@ def test_api_reserves_before_upload_and_streams_without_retaining_audio(tmp_path
     events = [json.loads(line) for line in response.text.splitlines()]
     assert events[-1] == {"type": "result", "ok": True}
     assert processor.calls[0][1] == payload
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_api_accepts_opus_for_queued_workflows_and_direct_requests(tmp_path):
+    client, processor = _client(tmp_path)
+    assert "opus_upload" in client.get("/v1/models").json()["features"]
+    job, payload = _reserve(client, b"OggS-audio", "interview.opus")
+    url = f"/v1/audio/jobs/{job['job_id']}/audio"
+    headers = {"X-noScribe-Job-Token": job["job_token"]}
+    mismatch = client.post(url, content=payload, headers={**headers, "Content-Type": "audio/flac"})
+    assert mismatch.status_code == 415
+    response = client.post(url, content=payload, headers={**headers, "Content-Type": "audio/ogg"})
+    assert response.status_code == 200
+    assert json.loads(response.text.splitlines()[-1]) == {"type": "result", "ok": True}
+
+    direct = client.post(
+        "/v1/audio/transcriptions", params={"model": "precise"}, content=payload,
+        headers={"Content-Type": "audio/ogg"},
+    )
+    assert direct.status_code == 200
+    assert [Path(job.audio_filename).suffix for job, _ in processor.calls] == [".opus", ".opus"]
+    assert all(received == payload for _, received in processor.calls)
     assert list(tmp_path.iterdir()) == []
 
 

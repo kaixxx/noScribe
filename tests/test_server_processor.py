@@ -17,10 +17,10 @@ from noScribe.server.processor import (
     RegistryWorkflowProcessor,
     create_server_registry,
     discover_whisper_models,
-    validate_flac_audio,
+    validate_uploaded_audio,
 )
 from noScribe.server.config import ServerConfig
-from noScribe.audio.convert import ToFlac
+from noScribe.audio.convert import ToFlac, ToWav
 from noScribe.worker_errors import WorkerError, WorkerRetryError, error_result
 
 
@@ -239,9 +239,29 @@ def test_flac_validator_checks_codec_and_duration(tmp_path):
         while converter.convert():
             pass
 
-    assert validate_flac_audio(flac, 2.0) == pytest.approx(1.0, abs=0.1)
+    assert validate_uploaded_audio(flac, 2.0) == pytest.approx(1.0, abs=0.1)
     with pytest.raises(ValueError, match="duration limit"):
-        validate_flac_audio(flac, 0.5)
+        validate_uploaded_audio(flac, 0.5)
+
+
+def test_opus_validator_checks_container_codec_and_duration(tmp_path):
+    class OggAudio(ToWav):
+        output_format = "ogg"
+        output_codec = "libopus"
+
+    source = Path(__file__).parent / "data" / "interview.mp3"
+    opus = tmp_path / "interview.opus"
+    with OggAudio(source, opus) as converter:
+        converter.stop_after(1000)
+        while converter.convert():
+            pass
+
+    assert validate_uploaded_audio(opus, 2.0) == pytest.approx(1.0, abs=0.1)
+    with pytest.raises(ValueError, match="duration limit"):
+        validate_uploaded_audio(opus, 0.5)
+    renamed = opus.rename(tmp_path / "interview.flac")
+    with pytest.raises(ValueError, match="FLAC container"):
+        validate_uploaded_audio(renamed, 2.0)
 
 
 def test_server_workers_use_plugin_defaults_without_settings_files(tmp_path):

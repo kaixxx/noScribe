@@ -245,7 +245,9 @@ Nemotron estimates the speaker count automatically, including when a client supp
 
 The response contains `job_id`, `job_token`, `state`, and `position`. Poll with
 the token in `X-noScribe-Job-Token`. Once the state is `ready_for_upload`, send
-the FLAC bytes as the raw request body:
+the audio bytes as the raw request body. Use the `.flac` filename extension
+and `audio/flac` for 16 kHz mono FLAC. For Ogg Opus, use `.opus` and
+`audio/ogg`. Opus support is advertised as `opus_upload` by `/v1/models`.
 
 Reservation JSON is limited to 64 KiB and one workflow contains at most two
 tasks (one diarization and one transcription request).
@@ -268,7 +270,7 @@ on cancellation; their execution slot remains occupied until cleanup finishes.
 
 For simple integrations, the server also exposes the OpenAI-shaped paths
 `POST /v1/audio/transcriptions` and `POST /v1/audio/diarizations`. They accept
-one raw FLAC request body and query parameters such as `model` and
+one raw FLAC or Ogg Opus request body and query parameters such as `model` and
 `language`, and return the same NDJSON event stream. These convenience routes
 do not queue: they return HTTP 429 with `Retry-After` when the execution slot is
 occupied. They deliberately do not claim full OpenAI multipart compatibility;
@@ -282,12 +284,12 @@ abandoned. Audio is not accepted while a reservation waits.
 ## Zero-retention controls
 
 Production configuration should use a size-limited tmpfs such as `/run` and
-set `require_tmpfs: true`. Uploaded FLAC and derived WAV files receive random
+set `require_tmpfs: true`. Uploaded audio and derived WAV files receive random
 private names, are deleted in all normal completion and error paths, and stale
 files with those generated names are removed at startup. Terminal job metadata
 is removed after a short TTL.
 
-The server verifies actual byte count, FLAC format, decoded duration,
+The server verifies actual byte count, audio format, declared duration,
 upload time, and processing time. It disables process core dumps when launched
 through its module entry point. For the zero-retention claim to include memory
 pressure, disable swap on the host or use encrypted swap; tmpfs pages can
