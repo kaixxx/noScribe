@@ -2321,8 +2321,11 @@ class App(ctk.CTk):
             pass
 
     def update_queue_controls(self):
-        """Enable/disable and label the queue control buttons based on state."""
+        """Enable and label the job controls based on queue state."""
         if getattr(self, '_headless', False):
+            return
+        if get_ident() != self._ui_thread_id:
+            self._dispatch_ui(self.update_queue_controls)
             return
         try:
             has_running = len(self.queue.get_running_jobs()) > 0
@@ -2335,11 +2338,10 @@ class App(ctk.CTk):
             else:
                 self.queue_run_btn.configure(state=ctk.DISABLED)
 
-            # Stop button: enabled if something is running or pending
-            if has_running or has_pending:
-                self.queue_stop_btn.configure(state=ctk.NORMAL)
-            else:
-                self.queue_stop_btn.configure(state=ctk.DISABLED)
+            # Both Stop buttons act on the queue, even before progress is shown.
+            stop_state = ctk.NORMAL if has_running or has_pending else ctk.DISABLED
+            self.queue_stop_btn.configure(state=stop_state)
+            self.log_stop_btn.configure(state=stop_state)
 
             # Clear button: enabled if any job could be removed (all but running)
             if self.queue.has_inactive_jobs():
@@ -2892,12 +2894,10 @@ class App(ctk.CTk):
             self.log_progress_bar.set(self.current_progress)
             if not self.log_progress_bar.winfo_ismapped():
                 self.log_progress_bar.pack(padx=(0,10), pady=0, expand=True, fill='x', anchor='sw', side='left')
-                self.log_stop_btn.configure(state=ctk.NORMAL)
         else:
             self.log_progress_bar.set(0)
             if self.log_progress_bar.winfo_ismapped():
                 self.log_progress_bar.pack_forget()
-                self.log_stop_btn.configure(state=ctk.DISABLED)
         
         # Update progress of currently running job in queue table
         if progr >= 0:

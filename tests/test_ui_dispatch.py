@@ -8,6 +8,7 @@ pytest.importorskip("tkinter")
 
 from noScribe import main
 from noScribe.inference import InferenceWorkerError
+from noScribe.jobs import JobStatus, TranscriptionJob, TranscriptionQueue
 from noScribe.main import App, _gui_error_message
 
 
@@ -45,6 +46,42 @@ def test_main_thread_ui_work_runs_immediately():
 
     assert called_on == [app._ui_thread_id]
     assert app._ui_tasks.empty()
+
+
+def test_log_stop_button_can_cancel_audio_conversion_before_progress():
+    class Button:
+        state = None
+
+        def configure(self, state=None, **_kwargs):
+            if state is not None:
+                self.state = state
+
+    app = _app_stub()
+    app.queue = TranscriptionQueue()
+    app.queue_run_btn = Button()
+    app.queue_stop_btn = Button()
+    app.queue_clear_btn = Button()
+    app.log_stop_btn = Button()
+    app.update_queue_table = app.update_queue_controls
+    app.update_queue_controls()
+    assert app.log_stop_btn.state == app.queue_stop_btn.state == main.ctk.DISABLED
+
+    job = TranscriptionJob()
+    app.queue.add_job(job)
+    job.set_running()
+    worker = threading.Thread(target=app.update_queue_controls)
+    worker.start()
+    worker.join()
+    assert app.log_stop_btn.state == main.ctk.DISABLED
+
+    app._ui_tasks.get_nowait()()
+    assert app.log_stop_btn.state == app.queue_stop_btn.state == main.ctk.NORMAL
+    assert app.on_queue_stop(ask_before_canceling=False)
+    assert app.cancel and job.status == JobStatus.CANCELING
+
+    job.set_canceled()
+    app.update_queue_controls()
+    assert app.log_stop_btn.state == app.queue_stop_btn.state == main.ctk.DISABLED
 
 
 def test_background_progress_messages_replace_one_line_atomically():
