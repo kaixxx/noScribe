@@ -47,6 +47,7 @@ zh-CN: &defaults
   warn_speaker_names_more_speakers: '检测到的说话人数量超过输入的名字数量（%{n_names}）。多余的说话人将改为编号，接在已命名的说话人之后，按出现顺序排列。'
   label_whisper_model: '人工智能模型：'
   label_add_custom_models: '添加人工智能模型...'  
+  server_manager_compression: '加快音频上传'
   label_overlapping: '重叠发言：'
   label_pause: '标记停顿：'
   label_timestamps: '时间戳：'

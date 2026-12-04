@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import av
 
 from noScribe.inference import (
     DiarizationSegment,
@@ -17,10 +18,10 @@ from noScribe.server.processor import (
     RegistryWorkflowProcessor,
     create_server_registry,
     discover_whisper_models,
-    validate_flac_audio,
+    validate_uploaded_audio,
 )
 from noScribe.server.config import ServerConfig
-from noScribe.audio.convert import ToFlac
+from noScribe.audio.convert import ToFlac, ToOpus, ToWav
 from noScribe.worker_errors import WorkerError, WorkerRetryError, error_result
 
 
@@ -50,7 +51,7 @@ class FakeRegistry:
 
     def diarize(self, request, **callbacks):
         self.calls.append(("diarization", request))
-        callbacks["on_progress"]("segmentation", 50)
+        callbacks["on_progress"]("diarization", 50)
         return DiarizationResult((DiarizationSegment(500, 1750, "SPEAKER_00"),), {"test": {"evidence": [0.9]}})
 
     def transcribe(self, request, **callbacks):
@@ -175,6 +176,10 @@ def test_processor_runs_diarization_then_transcription_with_one_audio(tmp_path):
     assert registry.calls[1][1].diarization.segments[0].start_ms == 500
     assert not source.with_suffix(".wav").exists()
     assert [event["type"] for event in events].count("task_result") == 2
+    assert {
+        "type": "progress", "task_index": 0, "operation": "diarization",
+        "step": "diarization", "pct": 50,
+    } in events
     diarization_result = next(
         event for event in events if event["type"] == "task_result"
         and event["operation"] == "diarization"
@@ -235,14 +240,40 @@ def test_flac_validator_checks_codec_and_duration(tmp_path):
         while converter.convert():
             pass
 
-    assert validate_flac_audio(flac, 2.0) == pytest.approx(1.0, abs=0.1)
+    assert validate_uploaded_audio(flac, 2.0) == pytest.approx(1.0, abs=0.1)
     with pytest.raises(ValueError, match="duration limit"):
-        validate_flac_audio(flac, 0.5)
+        validate_uploaded_audio(flac, 0.5)
+
+
+def test_opus_validator_checks_container_codec_and_duration(tmp_path):
+    source = Path(__file__).parent / "data" / "interview.mp3"
+    opus = tmp_path / "interview.opus"
+    with ToOpus(source, opus) as converter:
+        converter.stop_after(1000)
+        while converter.convert():
+            pass
+
+    assert validate_uploaded_audio(opus, 2.0) == pytest.approx(1.0, abs=0.1)
+    with av.open(str(opus)) as container:
+        assert container.streams.audio[0].channels == 1
+    decoded = tmp_path / "interview.wav"
+    with ToWav(opus, decoded) as converter:
+        while converter.convert():
+            pass
+    with av.open(str(decoded)) as container:
+        stream = container.streams.audio[0]
+        assert stream.sample_rate == 16000
+        assert stream.duration * stream.time_base == pytest.approx(1.0, abs=0.1)
+    with pytest.raises(ValueError, match="duration limit"):
+        validate_uploaded_audio(opus, 0.5)
+    renamed = opus.rename(tmp_path / "interview.flac")
+    with pytest.raises(ValueError, match="FLAC container"):
+        validate_uploaded_audio(renamed, 2.0)
 
 
 def test_server_workers_use_plugin_defaults_without_settings_files(tmp_path):
     from noScribe.plugins.local_whisper.settings import WhisperWorkerSettings
-    from noScribe.plugins.local_pyannote.settings import PyannoteWorkerSettings
+    from noScribe.plugins.local_nemotron.settings import NemotronWorkerSettings
 
     model = tmp_path / "precise"
     model.mkdir()
@@ -254,7 +285,7 @@ def test_server_workers_use_plugin_defaults_without_settings_files(tmp_path):
     ))
 
     whisper_host = registry.get("local-whisper")._host
-    pyannote_host = registry.get("local-pyannote")._host
-    assert whisper_host is pyannote_host
+    nemotron = registry.get("local-nemotron")
+    assert whisper_host is nemotron._host
     assert whisper_host.whisper_settings == WhisperWorkerSettings()
-    assert pyannote_host.diarization_settings == PyannoteWorkerSettings()
+    assert nemotron.settings == NemotronWorkerSettings()

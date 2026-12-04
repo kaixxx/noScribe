@@ -52,7 +52,10 @@ class ToWav:
         """
 
         logger.debug(
-            "Starting audio conversion to wav: %s -> %s", self.file_input, self.file_output
+            "Starting audio conversion to %s: %s -> %s",
+            self.output_format,
+            self.file_input,
+            self.file_output,
         )
 
         self.container_input = av.open(self.file_input)
@@ -264,3 +267,11 @@ class ToFlac(ToWav):
     output_rate = 16000
     output_layout = "mono"
     output_bit_rate = None
+
+
+class ToOpus(ToWav):
+    """Encode mono Opus in an Ogg container for compressed uploads."""
+
+    output_format = "ogg"
+    output_codec = "libopus"
+    output_bit_rate = 48_000

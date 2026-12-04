@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
 
-# Headless CLI image. Build from the repository root:
+# CLI and CUDA inference server images. Build from the repository root:
 #
 #   docker build -f docker/Dockerfile -t noscribe .
 #   docker build -f docker/Dockerfile --build-arg TORCH_VARIANT=cu128 -t noscribe:cuda .
+#   docker build -f docker/Dockerfile --target server --build-arg TORCH_VARIANT=cu128 -t noscribe-server:0.8.0-r1-cuda .
 #
 # The Dockerfile in the repository root is unrelated: it is the build
 # environment for the Linux binary, used by generate_linux_binary.sh.
@@ -64,7 +65,6 @@ ARG TORCH_VARIANT=cpu
 ARG USE_LOCK=1
 
 # libtk8.6: noScribe always imports tkinter/customtkinter, even headless.
-# ffmpeg libs: torchaudio's ffmpeg backend (pyannote) and torchcodec.
 # fonts-symbola: only for the optional GUI mode; provides the folder icon
 # (U+1F4C2) on the file buttons, which DejaVu lacks.
 RUN apt-get update \
@@ -92,18 +92,18 @@ RUN set -eu; cd /tmp/pip; \
     lock=requirements.lock; \
     [ "${TORCH_VARIANT}" = cpu ] || lock="requirements-${TORCH_VARIANT}.lock"; \
     echo "torch==${TORCH_VERSION}" >> constraints.txt; \
-    echo "torchaudio==${TORCH_VERSION}" >> constraints.txt; \
     if [ "${USE_LOCK}" = 1 ]; then \
       [ -f "$lock" ] || { echo "ERROR: no docker/$lock; run docker/update-lock.sh ${TORCH_VARIANT}" >&2; exit 1; }; \
       cat "$lock" >> constraints.txt; \
     fi; \
-    pip install --index-url "https://download.pytorch.org/whl/${TORCH_VARIANT}" -c constraints.txt \
-        "torch==${TORCH_VERSION}" "torchaudio==${TORCH_VERSION}"; \
+    pip install --index-url "https://download.pytorch.org/whl/${TORCH_VARIANT}" --extra-index-url https://pypi.org/simple -c constraints.txt \
+        "torch==${TORCH_VERSION}"; \
     grep -viE '^[[:space:]]*(pyinstaller|fastapi|uvicorn)([<>=!~[:space:]]|$)' requirements.txt > requirements-docker.txt; \
     pip install -r requirements-docker.txt -c constraints.txt; \
     if [ "${USE_LOCK}" = 1 ]; then \
-      pip freeze --all | grep -v '^pip==' > installed.txt; \
-      grep -v '^#' "$lock" | tr -d '\r' | diff -u - installed.txt \
+      normalize() { tr -d '\r' | awk -F '==' '!/^#/ && NF == 2 {gsub(/[-_.]+/,"-",$1); print tolower($1) "==" $2}' | LC_ALL=C sort; }; \
+      pip freeze --all | grep -v '^pip==' | normalize > installed.txt; \
+      normalize < "$lock" | diff -u - installed.txt \
         || { echo "ERROR: installed packages differ from docker/$lock; run docker/update-lock.sh ${TORCH_VARIANT}" >&2; exit 1; }; \
     fi; \
     rm -rf /tmp/pip
@@ -111,13 +111,13 @@ RUN set -eu; cd /tmp/pip; \
 # ---------------------------------------------------------------------------
 # Stage 3: runtime
 # ---------------------------------------------------------------------------
-FROM deps
+FROM deps AS runtime
 
 # Local ./models is excluded via Dockerfile.dockerignore, so the models downloaded
 # above are the ones in the image.
-COPY --from=models /models /opt/noscribe/models
 COPY . /opt/noscribe/
-COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN cd /opt/noscribe && python -m noScribe.plugins.local_nemotron.assets
+COPY --from=models /models /opt/noscribe/models
 
 # Run as an unprivileged user. /config and $HOME are world-writable and HOME
 # is set explicitly, so `docker run --user $(id -u):$(id -g)` works as well
@@ -127,7 +127,7 @@ RUN useradd --create-home --uid 1000 noscribe \
  && chmod 1777 /config /home/noscribe \
  && chown noscribe:noscribe /data
 
-# PYTHONPATH: noScribe locates its resources (models, pyannote, trans, img,
+# PYTHONPATH: noScribe locates its resources (models, trans, img,
 # prompts) as top-level packages, and the working directory is /data.
 # PYTHONSAFEPATH: keeps `python -m` from putting that working directory, the
 # user's mounted folder, in front of it on sys.path.
@@ -138,6 +138,40 @@ ENV PYTHONPATH=/opt/noscribe \
     XDG_CACHE_HOME=/tmp/.cache \
     HF_HUB_OFFLINE=1
 
+# ---------------------------------------------------------------------------
+# Target: CUDA inference server
+# ---------------------------------------------------------------------------
+FROM runtime AS server
+
+ARG TORCH_VARIANT
+ARG USE_LOCK
+# CTranslate2 loads CUDA wheel libraries independently of PyTorch.
+RUN set -eu; \
+    [ "$TORCH_VARIANT" = cu128 ] && [ "$USE_LOCK" = 1 ] \
+      || { echo "ERROR: the server target requires TORCH_VARIANT=cu128 and USE_LOCK=1" >&2; exit 1; }; \
+    grep -iE '^[[:space:]]*(fastapi|uvicorn)([<>=!~[:space:]]|$)' \
+        /opt/noscribe/environments/requirements_linux.txt > /tmp/server-requirements.txt; \
+    pip install --only-binary=:all: --no-deps \
+        -c /opt/noscribe/docker/requirements-cu128.lock \
+        -r /opt/noscribe/docker/requirements-server.lock -r /tmp/server-requirements.txt; \
+    pip check; \
+    rm /tmp/server-requirements.txt; \
+    for libdir in /usr/local/lib/python*/site-packages/nvidia/*/lib; do \
+      printf '%s\n' "$libdir"; \
+    done > /etc/ld.so.conf.d/noscribe-cuda.conf; \
+    ldconfig
+
+USER noscribe
+WORKDIR /opt/noscribe
+ENTRYPOINT ["python", "-m", "noScribe.server"]
+CMD ["--config", "/etc/noscribe/server.yml"]
+
+# ---------------------------------------------------------------------------
+# Default target: headless CLI
+# ---------------------------------------------------------------------------
+FROM runtime AS cli
+
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 USER noscribe
 WORKDIR /data
 

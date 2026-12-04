@@ -56,6 +56,8 @@ en:
   server_manager_url: 'Server URL:'
   server_manager_api_key: 'API key:'
   server_manager_enabled: 'Enabled'
+  server_manager_compression: 'Speed up audio uploads'
+  server_manager_compression_unavailable: 'This server does not support Opus uploads. noScribe will use FLAC.'
   server_manager_disabled_suffix: ' (disabled)'
   server_manager_delete: 'Delete'
   server_manager_close: 'Close'
@@ -116,6 +118,9 @@ en:
   audio_conversion_finished: 'Audio conversion finished'
   audio_conversion_skipped_invalid_packets: '%{count} invalid audio packets were skipped.'
   start_identifying_speakers: 'Speaker identification...'
+  loading_nemotron: "Loading Nemotron"
+  nemotron_cuda_retry: "Nemotron failed on CUDA. Retrying on CPU."
+  nemotron_all_speakers: "Nemotron used all eight speaker channels. Additional voices may share a label or be missed."
   loading_pyannote: 'Loading pyannote'
   streaming_audio: 'Streaming audio to server...'
   start_canceling: 'Canceling... (please wait a second)'
@@ -154,6 +159,7 @@ en:
   err_invalid_time_string: 'This is not a valid time: "%{time}"'
   err_options: 'Error in options'
   err_remote_backend_connection: "Could not connect remote backend '%{name}'."
+  err_remote_backend_job: "Processing failed on remote backend '%{name}'."
   err_remote_backend_refresh: 'Could not update the configured remote backends.'
   err_no_audio_file: 'Error: Please select an audio file.'
   err_no_transcript_file: 'Error: Please choose a filename for the finished transcript.'

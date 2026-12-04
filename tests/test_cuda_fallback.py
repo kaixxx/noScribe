@@ -137,12 +137,14 @@ def test_crash_retries_only_after_cuda_was_selected(monkeypatch, component, devi
 
 
 @pytest.mark.parametrize('device', ['auto', 'cpu', 'cuda'])
-@pytest.mark.parametrize('component', ['whisper', 'pyannote'])
+@pytest.mark.parametrize('component', ['whisper', 'nemotron', 'pyannote'])
 def test_plugin_device_policy_controls_desktop_retry(monkeypatch, component, device):
     settings = SimpleNamespace(device=device)
     registry = SimpleNamespace(get=lambda _: SimpleNamespace(settings=settings))
     app = SimpleNamespace(cancel=False, inference_backend=registry, logn=lambda *args: None)
     job = m.TranscriptionJob()
+    if component == 'pyannote':
+        job.diarization_model = m.ModelRef('local-pyannote', 'default')
     assert m.App._handle_cuda_fallback(app, component, gpu_error(), job) is (device == 'auto')
     assert settings.device == device
 

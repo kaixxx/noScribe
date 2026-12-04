@@ -4,7 +4,9 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from noScribe.http_api_protocol import NOSCRIBE_HTTP_API_PROTOCOL_VERSION
+import pytest
+
+from noScribe.http_api_protocol import NOSCRIBE_HTTP_API_PROTOCOL_VERSION, OPUS_UPLOAD_FEATURE
 from noScribe.inference import (
     DiarizationRequest,
     InferenceCancelled,
@@ -16,7 +18,7 @@ from noScribe.models import ModelRef
 from noScribe.plugins.factory import register_remote_profiles
 from noScribe.plugins.registry import BackendRegistry
 from noScribe.plugins.remote_http import RemoteHttpPlugin
-from noScribe.plugins.remote_http.plugin import _CancelableUpload
+from noScribe.plugins.remote_http.plugin import _CancelableUpload, _iter_lines
 from noScribe.plugins.remote_profiles import RemoteBackendProfile
 
 
@@ -71,7 +73,7 @@ def _remote_server():
                 ]
             elif self.path == "/v1/audio/diarizations":
                 events = [
-                    {"type": "progress", "step": "segmentation", "pct": 50},
+                    {"type": "progress", "step": "diarization", "pct": 50},
                     {
                         "type": "result",
                         "ok": True,
@@ -135,8 +137,12 @@ def _profile(url, **overrides):
 
 
 @contextmanager
-def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION):
+def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
+                     evidence=((0.9,),), failure=None, opus=False):
     received = []
+    features = ["queued_workflows"]
+    if opus:
+        features.append(OPUS_UPLOAD_FEATURE)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -147,7 +153,7 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                 self._json(200, {
                     "protocol_version": api_version,
                     "server_version": "workflow-test",
-                    "features": ["queued_workflows"],
+                    "features": features,
                     "data": [
                         {
                             "id": "local-whisper/precise",
@@ -193,7 +199,7 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                     "task_index": 0,
                     "operation": "diarization",
                     "ok": True,
-                    "extensions": {"test-backend": {"evidence": [[0.9]]}},
+                    "extensions": {"test-backend": {"evidence": evidence}},
                     "segments": [
                         {"speaker": "SPEAKER_00", "start": 0.0, "end": 1.0}
                     ],
@@ -213,6 +219,8 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                 },
                 {"type": "result", "ok": True},
             ]
+            if failure is not None:
+                events = [{"type": "result", "ok": False, **failure}]
             if retry:
                 events[1:1] = [
                     {"type": "segment", "task_index": 1, "operation": "transcription",
@@ -247,6 +255,7 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True  # a handler still writing to a stuck reader must not hold up the teardown
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -311,7 +320,7 @@ def test_remote_http_plugin_maps_diarization_seconds_to_milliseconds(tmp_path):
         )
         plugin.close()
 
-    assert progress == [("segmentation", 50)]
+    assert progress == [("diarization", 50)]
     assert segments[0].start_ms == 500
     assert segments[0].end_ms == 1750
     assert segments[0].label == "SPEAKER_00"
@@ -407,12 +416,22 @@ def test_remote_model_catalog_can_be_refreshed_without_recreating_plugin():
     assert [model.ref.model_id for model in plugin.list_models()] == ["new-model"]
 
 
-def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(tmp_path):
-    audio_path = tmp_path / "audio.flac"
-    audio_path.write_bytes(b"fLaC-workflow-audio")
-
-    with _workflow_server() as (url, received):
-        plugin = RemoteHttpPlugin(_profile(url))
+@pytest.mark.parametrize(
+    ("compression", "supports_opus", "suffix", "content_type"),
+    [
+        (False, True, ".flac", "audio/flac"),
+        (True, False, ".flac", "audio/flac"),
+        (True, True, ".opus", "audio/ogg"),
+    ],
+)
+def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(
+    tmp_path, compression, supports_opus, suffix, content_type
+):
+    with _workflow_server(opus=supports_opus) as (url, received):
+        plugin = RemoteHttpPlugin(_profile(url, compression=compression))
+        assert plugin.audio_upload_suffix == suffix
+        audio_path = tmp_path / f"audio{suffix}"
+        audio_path.write_bytes(b"workflow-audio")
         events = []
         streamed_segments = []
         streamed_diarization = []
@@ -449,6 +468,7 @@ def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(tmp_path):
     assert len(reservations) == 1
     assert len(uploads) == 1
     reservation = json.loads(reservations[0][3])
+    assert reservation["audio"]["filename"] == f"audio{suffix}"
     assert [task["type"] for task in reservation["tasks"]] == [
         "diarization", "transcription"
     ]
@@ -456,6 +476,7 @@ def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(tmp_path):
     assert reservation["tasks"][1]["options"]["include_disfluencies"] is True
     assert reservation["tasks"][1]["options"]["extensions"] == {"test-backend": {"custom_option": 2}}
     assert uploads[0][3] == audio_path.read_bytes()
+    assert uploads[0][2]["Content-Type"] == content_type
     assert uploads[0][2]["X-noScribe-Job-Token"] == "job-secret"
     assert result.transcription_info.language == "en"
     assert result.transcription_segments[0].text == "Hello"
@@ -466,6 +487,35 @@ def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(tmp_path):
     assert any(event.get("message_id") == "server_queue_wait" for event in events)
     message_ids = [event.get("message_id") for event in events]
     assert message_ids.index("server_queue_wait") < message_ids.index("streaming_audio")
+
+
+@pytest.mark.parametrize("diagnostics", [None, {"stage": "preprocessing", "device": "cuda"}])
+def test_remote_workflow_failure_is_reported_as_a_job_error(tmp_path, diagnostics):
+    audio_path = tmp_path / "audio.flac"
+    audio_path.write_bytes(b"fLaC-workflow-audio")
+    request = InferenceWorkflowRequest(
+        str(audio_path),
+        diarization=DiarizationRequest(
+            str(audio_path), ModelRef("ifs-server", "local-pyannote/default")
+        ),
+    )
+    failure = {"error": "server_job_failed"}
+    if diagnostics is not None:
+        failure["diagnostics"] = diagnostics
+    with _workflow_server(failure=failure) as (url, _):
+        plugin = RemoteHttpPlugin(_profile(url))
+        try:
+            with pytest.raises(InferenceWorkerError) as caught:
+                plugin.run_workflow(request)
+        finally:
+            plugin.close()
+
+    assert caught.value.user_message_id == "err_remote_backend_job"
+    assert caught.value.user_message_params == {"name": "IfS-Server"}
+    assert str(caught.value) == (
+        "server_job_failed (stage=preprocessing, device=cuda)"
+        if diagnostics else "server_job_failed"
+    )
 
 
 def test_remote_registration_skips_disabled_and_isolates_unknown_drivers():
@@ -523,8 +573,69 @@ def test_remote_retry_does_not_duplicate_segments_for_consumers_without_reset(tm
 
 
 def test_remote_rejects_servers_without_retry_reset_protocol():
-    import pytest
     with _workflow_server(api_version=1) as (url, received):
         with pytest.raises(InferenceWorkerError, match='protocol 1'):
             RemoteHttpPlugin(_profile(url))
     assert not any(item[0] == 'POST' for item in received)
+
+
+def test_lines_arrive_as_soon_as_they_are_complete():
+    """Each line is handed on before more is read, a line split over two reads
+    is joined, and CRLF and a last line without a line end are taken too."""
+    reads = [b'{"a": 1}\n{"b"', b': 2}\r\n\n{"c": 3}', b""]
+    handed = []
+
+    class Raw:
+        def read1(self, amount, decode_content=True):
+            handed.append("read")
+            return reads.pop(0)
+
+    lines = _iter_lines(type("Response", (), {"raw": Raw()})())
+    assert next(lines) == b'{"a": 1}' and handed == ["read"]
+    assert list(lines) == [b'{"b": 2}', b"", b'{"c": 3}']
+
+
+def test_a_broken_stream_raises_what_requests_raises():
+    """The plugin's handlers catch requests' errors, as iter_lines raised them:
+    a connection dropped mid-stream must not escape as urllib3's own."""
+    import requests
+    from urllib3.exceptions import DecodeError, ProtocolError, ReadTimeoutError, SSLError
+
+    for raised, expected in ((ProtocolError("dropped"), requests.exceptions.ChunkedEncodingError),
+                             (ReadTimeoutError(None, "/", "timed out"), requests.exceptions.ConnectionError),
+                             (DecodeError("gzip"), requests.exceptions.ContentDecodingError),
+                             (SSLError("handshake"), requests.exceptions.SSLError),
+                             # what a read raises once cancel() has closed the response
+                             (AttributeError("'NoneType' object has no attribute 'read1'"),
+                              requests.exceptions.ConnectionError)):
+        class Raw:
+            closed = True
+
+            def read1(self, amount, decode_content=True):
+                raise raised
+
+        with pytest.raises(expected):
+            list(_iter_lines(type("Response", (), {"raw": Raw()})()))
+
+
+def test_a_large_diarization_result_arrives_whole_and_in_time(tmp_path):
+    """Speaker probabilities make a diarization result several MB long (Nemotron:
+    about 7.7 MB per hour of audio). Read byte by byte, a line of 200 kB took
+    27 s and this one did not arrive at all."""
+    audio_path = tmp_path / "audio.flac"
+    audio_path.write_bytes(b"fLaC-workflow-audio")
+    evidence = "A" * 8_000_000
+    with _workflow_server(evidence=evidence) as (url, _received):
+        plugin = RemoteHttpPlugin(_profile(url))
+        results = []
+        reader = threading.Thread(target=lambda: results.append(plugin.run_workflow(InferenceWorkflowRequest(
+            str(audio_path),
+            transcription=TranscriptionRequest(str(audio_path), ModelRef("ifs-server", "local-whisper/precise")),
+            diarization=DiarizationRequest(str(audio_path), ModelRef("ifs-server", "local-pyannote/default")),
+        ))), daemon=True)
+        reader.start()
+        reader.join(timeout=20)  # fails rather than hangs on a reader that is quadratic again
+        assert results, "the 8 MB event did not arrive within 20 s"
+        plugin.cancel()
+        plugin.close()
+    assert results[0].diarization.extensions == {"test-backend": {"evidence": evidence}}

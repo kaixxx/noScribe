@@ -2,6 +2,8 @@
 .github
 .idea
 .vscode
+AGENTS.md
+AGENTS.override.md
 **/__pycache__
 build
 dist
@@ -22,3 +24,7 @@ models/precise/**
 models/fast/**
 !models/precise/NOSCRIBE_README.txt
 !models/fast/NOSCRIBE_README.txt
+
+# The default distribution bundles only Nemotron for diarization.
+noScribe/plugins/local_pyannote
+pyannote

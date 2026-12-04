@@ -3,30 +3,36 @@ from pathlib import Path
 import sys
 
 from PyInstaller.utils.hooks import collect_data_files
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_submodules
 
 # The repository, including the shared collector, is mounted at /noScribe.
 sys.path.insert(0, '/noScribe/pyinstaller')
 from collect_licenses import collect_license_files
 
-datas = [('/noScribe/img/noScribeLogo.png', 'img/'), ('/noScribe/img/graphic_sw.png', 'img/'), ('/noScribe/LICENSE.txt', '.'), ('/noScribe/prompts/prompt.yml', 'prompts/'), ('/noScribe/prompts/prompt_nd.yml', 'prompts/'), ('/noScribe/pyannote', 'pyannote/'), ('/noScribe/README.md', '.'), ('/noScribe/trans', 'trans/')]
+datas = [('/noScribe/img/noScribeLogo.png', 'img/'), ('/noScribe/img/graphic_sw.png', 'img/'), ('/noScribe/LICENSE.txt', '.'), ('/noScribe/prompts/prompt.yml', 'prompts/'), ('/noScribe/prompts/prompt_nd.yml', 'prompts/'), ('/noScribe/README.md', '.'), ('/noScribe/trans', 'trans/')]
 binaries = []
 # noScribe.main is reached through the package's lazy __getattr__, which
 # PyInstaller's static analysis cannot follow -- declare it explicitly.
 hiddenimports = ['PIL._tkinter_finder', 'noScribe.main']
 datas += collect_data_files('faster_whisper')
-datas += collect_data_files('noScribe.plugins', includes=['**/backend.json'])
-datas += collect_data_files('lightning_fabric')
-tmp_ret = collect_all('pyannote')
-datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_whisper/backend.json'])
 
 datas.append(('/noScribe/models/precise', 'models/precise/'))
 datas.append(('/noScribe/models/fast', 'models/fast/'))
 
 
+sys.path.insert(0, '/noScribe')
+from noScribe.plugins.local_nemotron.assets import verify_model
+
+datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
+hiddenimports.append('librosa')  # its PyInstaller hook collects the lazy modules
+hiddenimports.append('scipy._cyutility')  # imported from SciPy's Cython extensions
+hiddenimports += collect_submodules('transformers.models.nemotron3_diarization')
+hiddenimports += collect_submodules('transformers.models.nemotron_asr_streaming')
+
 a = Analysis(
     ['/noScribe/noScribe/__main__.py'],
-    pathex=['..'],
+    pathex=['/noScribe'],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -35,7 +41,10 @@ a = Analysis(
     runtime_hooks=[],
     # The inference server is deployed from source and is not part of the
     # desktop application bundle.
-    excludes=['speechbrain', 'noScribe.server', 'uvicorn'],
+    # Optional Torch extensions in a developer environment can otherwise
+    # trigger Transformers' vision or media imports in the frozen worker.
+    excludes=['noScribe.plugins.local_pyannote', 'noScribe.server', 'uvicorn',
+              'torchvision', 'torchaudio', 'torchcodec'],
     noarchive=False,
     optimize=0,
 )
