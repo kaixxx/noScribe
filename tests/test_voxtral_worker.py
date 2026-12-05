@@ -152,3 +152,39 @@ def test_hub_telemetry_is_off_before_the_engine_is_imported(inherited):
                           cwd=Path(__file__).resolve().parent.parent)
     assert proc.returncode == 0, proc.stderr
     assert "telemetry='1'" in proc.stdout, proc.stdout
+
+
+def test_words_join_to_the_segment_text_as_whispers_do():
+    """Nemotron's sentence assignment splits a segment only when its words join
+    to its text, as faster-whisper's do (each word with its leading space). The
+    engine's words carry none, so upstream's split left every Voxtral segment
+    whole: on the voice-check pool (AMI test, CallHome; 153k Voxtral words) the
+    words under the wrong speaker went 4.48 -> 4.33 %, with the space 4.48 ->
+    2.88 %, as 3,583 more sentences were split off."""
+    from noScribe.inference import TranscriptionSegment
+    from noScribe.plugins.local_nemotron.segmentation import WordSpans
+
+    seg = {"start": 0.0, "end": 2.0, "text": " That is fine. Yeah.",
+           "words": [{"word": w, "start": i * 0.4, "end": i * 0.4 + 0.3, "prob": 0.9}
+                     for i, w in enumerate(["That", "is", "fine.", "Yeah."])]}
+    assert WordSpans.from_segment(TranscriptionSegment.from_mapping(seg)) is None
+
+    sent = voxtral_mp_worker.protocol_segment(seg)
+    assert "".join(w["word"] for w in sent["words"]) == seg["text"]
+    assert WordSpans.from_segment(TranscriptionSegment.from_mapping(sent)) is not None
+    assert [w["word"] for w in seg["words"]][0] == "That"  # the engine's own list is untouched
+
+
+def test_segments_without_words_pass_unchanged():
+    seg = {"start": 0.0, "end": 1.0, "text": " hi", "words": None}
+    assert voxtral_mp_worker.protocol_segment(seg) is seg
+
+
+def test_the_worker_sends_the_spaced_words(monkeypatch):
+    seg = {"start": 0.0, "end": 1.0, "text": " a b",
+           "words": [{"word": "a", "start": 0.0, "end": 0.4}, {"word": "b", "start": 0.5, "end": 1.0}]}
+    monkeypatch.setattr(voxtral_engine, "transcribe", _fake_transcribe((seg,)))
+    q = _Queue()
+    voxtral_mp_worker.voxtral_proc_entrypoint({"audio_path": "x.wav"}, q)
+    sent = next(m["segment"] for m in q.items if m["type"] == "segment")
+    assert [w["word"] for w in sent["words"]] == [" a", " b"]

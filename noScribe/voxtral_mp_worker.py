@@ -17,6 +17,21 @@ import os
 from .worker_errors import WorkerState
 
 
+def protocol_segment(seg):
+    """The engine's segment as the protocol carries it: each word with the
+    leading space faster-whisper's words have, so the words join to the
+    segment text again (the engine builds that text as " " + " ".join(words)).
+    Nemotron's sentence assignment splits a segment only when they do
+    (segmentation.WordSpans.from_segment); without the space it left every
+    Voxtral segment whole. A copy -- the engine keeps its own lists."""
+    words = seg.get("words")
+    if not words:
+        return seg
+    return {**seg, "words": [
+        {**w, "word": " " + w["word"].lstrip()} if w.get("word") else w for w in words
+    ]}
+
+
 def voxtral_proc_entrypoint(args: dict, q):
     # MLX runs on the Metal GPU, which torch calls mps.
     state = WorkerState(q, None)
@@ -45,7 +60,7 @@ def voxtral_proc_entrypoint(args: dict, q):
             # Deliberately NOT wrapped in try/except: if the queue breaks we
             # must fail the whole job (outer handler -> ok=False) rather than
             # silently truncate the transcript and still report success.
-            q.put({"type": "segment", "segment": seg})
+            q.put({"type": "segment", "segment": protocol_segment(seg)})
 
         state.update('transcription')
         # segment_cb streams each pass's segments as soon as it finishes, so
