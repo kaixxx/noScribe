@@ -288,7 +288,7 @@ def test_native_route_registration_and_model_discovery(tmp_path):
     }
     assert client.get("/noscribe/health").json() == {"ok": True, "active_job": False}
     models = client.get("/noscribe/models").json()
-    assert models["protocol_version"] == 2
+    assert models["protocol_version"] == 3
     assert set(models["features"]) == {"queued_workflows", "opus_upload"}
     assert models["data"] == processor.list_models()
 

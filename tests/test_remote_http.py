@@ -505,6 +505,7 @@ def test_remote_retry_does_not_duplicate_segments_for_consumers_without_reset(tm
     ("server_options", "message"),
     [
         ({"api_version": 1}, "protocol 1"),
+        ({"api_version": 2}, "protocol 2"),
         ({"api_version": None}, "protocol None"),
         ({"queued": False}, "queued_workflows"),
     ],

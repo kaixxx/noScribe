@@ -1,7 +1,7 @@
 # noScribe inference server
 
-The native API uses the `/noscribe` namespace. Update the server, reverse proxy,
-and desktop client together when migrating from the previous routes.
+Version 3 of the native HTTP API uses the `/noscribe` namespace. Update the
+server, reverse proxy, and desktop client together when migrating from version 2.
 
 The server reuses the same `local-whisper` and `local-nemotron` plugins as the
 desktop application. It accepts atomic workflows containing transcription,
@@ -220,7 +220,7 @@ version's health and model discovery endpoints. For this version, use
 
 Check worker availability with `GET /noscribe/health`. Discover the models, their
 capabilities, and feature flags with `GET /noscribe/models`. The desktop client
-requires `protocol_version: 2` and the `queued_workflows` flag.
+requires `protocol_version: 3` and the `queued_workflows` flag.
 
 Reserve a job without audio. Use a single entry in `tasks` for transcription
 or diarization on its own.

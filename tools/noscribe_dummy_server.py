@@ -34,7 +34,7 @@ class DummyInferenceHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/noscribe/models":
             self._send_json(200, {
-                "protocol_version": 2,
+                "protocol_version": 3,
                 "server_version": "dummy-1",
                 "features": ["queued_workflows"],
                 "data": [

@@ -153,7 +153,7 @@ de:
   err_invalid_time_string: 'Das ist keine korrekte Zeitangabe: "%{time}"'
   err_options: 'Fehler in den Optionen'
   err_remote_backend_connection: 'Verbindung zum Remote-Backend „%{name}“ nicht möglich.'
-  err_remote_backend_protocol: "Prüfe die Profil-URL und die Version des Servers „%{name}“. noScribe benötigt die native Dienst-URL mit /noscribe sowie HTTP-Protokoll 2 mit einer Auftragswarteschlange."
+  err_remote_backend_protocol: "Prüfe die Profil-URL und die Version des Servers „%{name}“. noScribe benötigt die native Dienst-URL mit /noscribe sowie HTTP-Protokoll 3 mit einer Auftragswarteschlange."
   err_remote_backend_job: 'Die Verarbeitung auf dem Remote-Backend „%{name}“ ist fehlgeschlagen.'
   err_remote_backend_refresh: 'Die konfigurierten Remote-Backends konnten nicht aktualisiert werden.'
   err_unsupported_output_format: 'Fehler: Ausgabeformat "%{file_type}" wird nicht unterstützt.'

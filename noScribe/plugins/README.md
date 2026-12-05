@@ -200,7 +200,7 @@ Whisper and Nemotron use `builtin`, so they share the
 same PyInstaller runtime and dependencies. The execution type is packaging
 metadata; all plugins are exposed through the same registry interface.
 
-## noScribe HTTP protocol version 2
+## noScribe HTTP protocol version 3
 
 The bundled remote driver authenticates every request with
 `Authorization: Bearer <API_KEY>`. On startup it requests `GET /noscribe/models`.
@@ -208,7 +208,7 @@ The response identifies the protocol and advertises model capabilities:
 
 ```json
 {
-  "protocol_version": 2,
+  "protocol_version": 3,
   "server_version": "0.1.0",
   "features": ["queued_workflows", "opus_upload"],
   "data": [
@@ -222,7 +222,7 @@ The response identifies the protocol and advertises model capabilities:
 }
 ```
 
-The driver checks for protocol version 2 and `queued_workflows` during model
+The driver checks for protocol version 3 and `queued_workflows` during model
 discovery. `POST /noscribe/jobs` reserves one transcription task, one diarization
 task, or both. The client polls `GET /noscribe/jobs/{job_id}` with the
 `X-noScribe-Job-Token` header. Once the job reaches `ready_for_upload`, the
