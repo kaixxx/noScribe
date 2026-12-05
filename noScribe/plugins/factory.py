@@ -9,6 +9,8 @@ from pathlib import Path
 from ..inference import LocalInferenceBackend, LocalWorkerSettings
 from .local_nemotron import LocalNemotronPlugin
 from .local_nemotron.settings import NemotronWorkerSettings
+from .local_voxtral import LocalVoxtralPlugin
+from .local_voxtral.settings import VoxtralWorkerSettings
 from .local_whisper import LocalWhisperPlugin
 from .local_whisper.settings import WhisperWorkerSettings
 from .settings import PluginSettingsStore
@@ -29,8 +31,15 @@ def create_builtin_registry(
     settings_dir: Path | None = None,
     *,
     nemotron_defaults: NemotronWorkerSettings | None = None,
+    voxtral_defaults: VoxtralWorkerSettings | None = None,
+    corrections_dir: Path | None = None,
 ) -> BackendRegistry:
-    """Create the registry without treating built-ins as special at runtime."""
+    """Create the registry without treating built-ins as special at runtime.
+
+    voxtral_defaults stand in for absent fields of Voxtral's settings file, as
+    the desktop's older config.yml entries do for Whisper and Nemotron.
+    Voxtral keeps its corrections file in `corrections_dir`, by default the
+    directory above the plugin settings, else noScribe's configuration directory."""
     store = PluginSettingsStore(settings_dir) if settings_dir is not None else None
     whisper_settings = WhisperWorkerSettings.from_mapping(
         store.load("local-whisper") if store else {},
@@ -50,9 +59,19 @@ def create_builtin_registry(
     nemotron_settings = NemotronWorkerSettings.from_mapping(
         store.load("local-nemotron") if store else {}, defaults=nemotron_defaults,
     )
+    voxtral_settings = VoxtralWorkerSettings.from_mapping(
+        store.load("local-voxtral") if store else {}, defaults=voxtral_defaults)
+    if corrections_dir is None:
+        if settings_dir is not None:
+            corrections_dir = Path(settings_dir).parent
+        else:
+            import appdirs
+            corrections_dir = Path(appdirs.user_config_dir('noScribe'))
     return BackendRegistry([
         LocalWhisperPlugin(host, whisper_models, settings_store=store),
         LocalNemotronPlugin(host, settings=nemotron_settings, settings_store=store),
+        LocalVoxtralPlugin(host, corrections_dir=corrections_dir,
+                           settings=voxtral_settings, settings_store=store),
     ])
 
 
