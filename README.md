@@ -19,7 +19,7 @@
 - An app to produce **high quality transcripts of interviews** for qualitative social research or journalistic use
 - noScribe is **free and open source** ([GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html)), available for Windows, MacOS and Linux 
 - It runs **completely locally** on your computer, protecting the confidentiality of your interviews. No cloud, no worries
-- It can distinguish between different **speakers** and understands around 60 languages (more or less, see below)
+- It can distinguish up to **eight speakers** per recording with [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) and understands around 60 languages (more or less, see below)
 - It includes a **nice editor** to review, verify and correct the resulting transcript
 - It is standing on the shoulders of giants: [Whisper from OpenAI](https://github.com/openai/whisper), [faster-whisper by Guillaume Klein](https://github.com/guillaumekln/faster-whisper) and [pyannote from Hervé Bredin](https://github.com/pyannote/pyannote-audio)
 

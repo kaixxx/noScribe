@@ -292,14 +292,15 @@ def test_the_bar_follows_the_segments_again_after_a_voxtral_job(tmp_path, monkey
 
     monkeypatch.setattr(app.inference_backend, "supports_workflow", lambda *args: True)
     monkeypatch.setattr(app.inference_backend, "run_workflow", run_workflow)
-    monkeypatch.setattr(m, "model_uses_remote_backend", lambda *args: True)
+    monkeypatch.setattr(m, "remote_audio_suffix", lambda *args: ".flac")
+    monkeypatch.setattr(app.inference_backend, "get_model", lambda ref: SimpleNamespace(engine="nemotron"))
     app._engine_progress = True  # as a Voxtral job before it leaves it
     audio = tmp_path / "a.wav"
     soundfile.write(audio, np.zeros(16000 * 3, dtype=np.int16), 16000)
     job = m.create_transcription_job(audio_file=str(audio), transcript_file=str(tmp_path / "a.html"),
                                      speaker_detection="auto", cli_mode=True)
     job.transcription_model = ModelRef("lab", "local-whisper/precise")
-    job.diarization_model = ModelRef("lab", "local-pyannote/default")
+    job.diarization_model = ModelRef("lab", "local-nemotron/default")
     app.queue.add_job(job)
     app.transcription_worker()
     assert job.status == m.JobStatus.FINISHED, job.error_message

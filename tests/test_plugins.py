@@ -198,7 +198,7 @@ def test_builtin_plugins_load_manifests_and_advertise_models(monkeypatch):
 
     manifests = {manifest.id: manifest for manifest in registry.list_plugins()}
     assert manifests["local-whisper"].execution.type is ExecutionType.BUILTIN
-    assert manifests["local-pyannote"].execution.type is ExecutionType.BUILTIN
+    assert manifests["local-nemotron"].execution.type is ExecutionType.BUILTIN
     assert manifests["local-voxtral"].execution.type is ExecutionType.BUILTIN
     assert {str(model.ref) for model in registry.list_models("transcription")} == {
         "local-whisper:precise",
@@ -206,7 +206,7 @@ def test_builtin_plugins_load_manifests_and_advertise_models(monkeypatch):
     }
     assert [
         str(model.ref) for model in registry.list_models("diarization")
-    ] == ["local-pyannote:default"]
+    ] == ["local-nemotron:default"]
 
 
 def test_external_worker_protocol_has_versioned_request_and_shared_events():
@@ -240,6 +240,7 @@ def test_remote_profile_validates_and_normalizes_connection():
     assert profile.id == "ifs-server"
     assert profile.url == "https://noscribe.example.org"
     assert profile.enabled is True
+    assert profile.compression is False
 
     local_profile = RemoteBackendProfile.from_mapping({
         "schema_version": REMOTE_PROFILE_SCHEMA_VERSION,
@@ -313,6 +314,7 @@ def test_remote_profile_rejects_http_outside_loopback_and_rfc1918(host):
         ("url", "http://example.org", "require HTTPS"),
         ("url", "https://user:password@example.org", "credentials"),
         ("enabled", "yes", "boolean"),
+        ("compression", "yes", "boolean"),
         ("api_key", "", "non-empty string"),
     ],
 )
@@ -401,7 +403,7 @@ def test_remote_profile_manager_saves_updates_and_deletes_atomically(tmp_path):
     assert load_remote_profiles(profiles_dir).profiles == (saved,)
 
     updated = RemoteBackendProfile(
-        **{**saved.__dict__, "name": "Updated server", "enabled": False}
+        **{**saved.__dict__, "name": "Updated server", "enabled": False, "compression": True}
     )
     updated = save_remote_profile(profiles_dir, updated)
     assert len(tuple(profiles_dir.glob("*.yml"))) == 1

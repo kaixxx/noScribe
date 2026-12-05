@@ -4,6 +4,7 @@ from queue import Empty
 import pytest
 
 import noScribe.inference as inference
+from noScribe.plugins.local_nemotron import LocalNemotronPlugin
 from noScribe.inference import (
     DiarizationRequest,
     DiarizationResult,
@@ -146,7 +147,7 @@ def test_diarization_request_and_segment_use_backend_independent_values():
 
     assert request.audio_path == "recording.opus"
     assert request.num_speakers == 3
-    assert str(request.model) == "local-pyannote:default"
+    assert str(request.model) == "local-nemotron:default"
     assert segment == DiarizationSegment(520, 4730, "SPEAKER_00")
 
 
@@ -221,7 +222,7 @@ def test_diarization_evidence_survives_worker_and_transcription_request(monkeypa
     }])
     monkeypatch.setattr(inference.mp, "get_context", lambda method: context)
     backend = inference.LocalInferenceBackend(whisper_models={"model": "model"})
-    result = backend.diarize(DiarizationRequest("audio.wav"))
+    result = LocalNemotronPlugin(backend).diarize(DiarizationRequest("audio.wav"))
     assert result.extensions == evidence
     assert result.segments[0].extensions["example-plugin"]["score"] == 0.9
     assert DiarizationResult.from_mapping(result.to_mapping(seconds=True), seconds=True) == result
@@ -245,7 +246,7 @@ def test_plugin_device_settings_reach_each_worker(monkeypatch, tmp_path):
 
     store = PluginSettingsStore(tmp_path)
     store.save("local-whisper", {"device": "cpu", "cpu_threads": 2})
-    store.save("local-pyannote", {"device": "cuda"})
+    store.save("local-nemotron", {"device": "cuda"})
     registry = create_builtin_registry({"model": "model"}, LocalWorkerSettings(), tmp_path)
     context = _FakeContext([{"type": "result", "ok": True}])
     monkeypatch.setattr(inference.mp, "get_context", lambda method: context)
@@ -253,8 +254,9 @@ def test_plugin_device_settings_reach_each_worker(monkeypatch, tmp_path):
                         on_segment=lambda segment: None)
     assert context.process.args[0]["device"] == "cpu"
     assert context.process.args[0]["cpu_threads"] == 2
-    registry.diarize(DiarizationRequest("audio.wav"))
+    registry.diarize(DiarizationRequest("audio.wav", num_speakers=2))
     assert context.process.args[0]["device"] == "cuda"
+    assert "num_speakers" not in context.process.args[0]
 
 
 def test_local_backend_preserves_worker_error_trace(monkeypatch):
@@ -271,7 +273,7 @@ def test_local_backend_preserves_worker_error_trace(monkeypatch):
     monkeypatch.setattr(inference.mp, "get_context", lambda method: context)
 
     with pytest.raises(inference.WorkerError) as caught:
-        inference.LocalInferenceBackend().diarize(
+        LocalNemotronPlugin(inference.LocalInferenceBackend()).diarize(
             DiarizationRequest("audio.opus")
         )
 
@@ -293,8 +295,9 @@ def test_cpu_override_is_scoped_to_one_worker_call(monkeypatch):
     context.messages = [{'type': 'result', 'ok': True}]
     backend.transcribe(request, on_segment=lambda _: None)
     assert context.process.args[0]['device'] == 'auto'
-    backend.diarize(DiarizationRequest('audio.wav'), device_override='cpu')
+    plugin = LocalNemotronPlugin(backend)
+    plugin.diarize(DiarizationRequest('audio.wav'), device_override='cpu')
     assert context.process.args[0]['device'] == 'cpu'
-    assert backend.diarization_settings.device == 'auto'
-    backend.diarize(DiarizationRequest('audio.wav'))
+    assert plugin.settings.device == 'auto'
+    plugin.diarize(DiarizationRequest('audio.wav'))
     assert context.process.args[0]['device'] == 'auto'

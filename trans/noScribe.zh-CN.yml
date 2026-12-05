@@ -50,6 +50,7 @@ zh-CN: &defaults
   voxtral_path_short: 'Voxtral引擎：无时间戳的快速转录。'
   voxtral_no_disfluencies: '注意：Voxtral引擎不支持语气词选项；语气词将按模型听到的原样转录。'
   label_add_custom_models: '添加人工智能模型...'  
+  server_manager_compression: '加快音频上传'
   label_overlapping: '重叠发言：'
   label_pause: '标记停顿：'
   label_timestamps: '时间戳：'

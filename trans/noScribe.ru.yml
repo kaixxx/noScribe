@@ -51,6 +51,7 @@ ru:
   voxtral_path_short: 'Движок Voxtral: быстрая транскрипция без временных меток.'
   voxtral_no_disfluencies: 'Примечание: движок Voxtral не поддерживает опцию слов-паразитов; заполнители записываются так, как их слышит модель.'
   label_add_custom_models: 'Добавить модель искусственного интеллекта...'  
+  server_manager_compression: 'Ускорить отправку аудио'
   label_overlapping: 'Перекрытие речи:'
   label_pause: 'Отметьте паузы:'
   label_timestamps: 'Временные метки:'

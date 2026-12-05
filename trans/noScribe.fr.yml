@@ -50,6 +50,7 @@ fr:
   voxtral_path_short: "Moteur Voxtral : transcription rapide sans horodatage."
   voxtral_no_disfluencies: "Remarque : le moteur Voxtral ne prend pas en charge l'option des disfluences ; les hésitations sont transcrites telles que le modèle les entend."
   label_add_custom_models: "Ajouter un modèle d'IA..."
+  server_manager_compression: "Accélérer l’envoi de l’audio"
   label_overlapping: 'Chevauchements de parole'
   label_pause: 'Marquer les pauses :'
   label_timestamps: 'Horodatage :'

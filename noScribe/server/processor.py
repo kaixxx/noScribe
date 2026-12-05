@@ -8,7 +8,7 @@ from typing import Callable
 from ..audio.convert import ToWav
 from ..inference import (
     DiarizationRequest, DiarizationResult, TranscriptionRequest, InferenceCancelled,
-    LOCAL_WHISPER_BACKEND, LOCAL_DIARIZATION_BACKEND,
+    LOCAL_WHISPER_BACKEND, LOCAL_DIARIZATION_BACKEND, LOCAL_NEMOTRON_BACKEND,
 )
 from ..models import ModelDescriptor, ModelRef
 from ..plugins.registry import BackendRegistry
@@ -31,7 +31,7 @@ class RegistryWorkflowProcessor:
         self.registry = registry
         self._wav_converter = wav_converter or _convert_to_wav
         self._max_audio_seconds = max_audio_seconds
-        self._audio_validator = audio_validator or validate_flac_audio
+        self._audio_validator = audio_validator or validate_uploaded_audio
         self._models = self._build_model_map(registry.list_models())
 
     def list_models(self) -> list[dict[str, object]]:
@@ -77,8 +77,8 @@ class RegistryWorkflowProcessor:
         wav_path: Path | None = None
         try:
             self._audio_validator(audio_path, self._max_audio_seconds)
-            # Decode the lossless transport once. Both workers then receive the
-            # same 16 kHz mono PCM input as the local desktop pipeline.
+            # Decode the transport once for both workers, using the same PCM
+            # format as the local desktop pipeline.
             wav_path = audio_path.with_suffix(".wav")
             self._wav_converter(audio_path, wav_path)
 
@@ -225,7 +225,8 @@ class RegistryWorkflowProcessor:
             return operation(request, **callbacks)
         except WorkerError as gpu_error:
             if (callbacks['is_cancelled']() or not gpu_error.allows_cpu_retry
-                    or request.model.backend_id not in {LOCAL_WHISPER_BACKEND, LOCAL_DIARIZATION_BACKEND}
+                    or request.model.backend_id not in {LOCAL_WHISPER_BACKEND, LOCAL_DIARIZATION_BACKEND,
+                                                        LOCAL_NEMOTRON_BACKEND}
                     or self.registry.get(request.model.backend_id).settings.device != 'auto'):
                 raise
             on_retry()
@@ -277,20 +278,32 @@ def create_server_registry(config) -> BackendRegistry:
     return registry
 
 
-def validate_flac_audio(path: Path, max_duration_seconds: float) -> float:
+def validate_uploaded_audio(path: Path, max_duration_seconds: float) -> float:
     """Validate the uploaded container and return its declared duration."""
     import av
 
+    suffix = path.suffix.casefold()
+    if suffix == ".flac":
+        container_format, codec = "flac", "flac"
+    elif suffix == ".opus":
+        container_format, codec = "ogg", "opus"
+    else:
+        raise ValueError("Uploaded audio must be FLAC or Ogg Opus.")
+
     try:
         with av.open(str(path), mode="r") as container:
+            if container_format not in container.format.name.split(","):
+                raise ValueError(f"Uploaded audio must use the {container_format.upper()} container.")
             audio_streams = list(container.streams.audio)
             if len(audio_streams) != 1:
                 raise ValueError("Audio must contain exactly one audio stream.")
+            if codec == "opus" and len(container.streams) != 1:
+                raise ValueError("Ogg Opus must contain only an audio stream.")
             stream = audio_streams[0]
             codec_name = getattr(stream.codec_context.codec, "name", "")
-            if codec_name != "flac" or "flac" not in container.format.name.split(","):
-                raise ValueError("Uploaded audio must be FLAC.")
-            if stream.sample_rate != 16000 or stream.channels != 1:
+            if codec_name != codec:
+                raise ValueError(f"Uploaded audio must use the {codec.upper()} codec.")
+            if codec == "flac" and (stream.sample_rate != 16000 or stream.channels != 1):
                 raise ValueError("Uploaded FLAC must be 16 kHz mono audio.")
             if stream.duration is not None and stream.time_base is not None:
                 duration = float(stream.duration * stream.time_base)

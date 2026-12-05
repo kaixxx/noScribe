@@ -20,7 +20,7 @@ import soundfile as sf
 import torch
 
 from noScribe import audio
-from noScribe.pyannote_mp_worker import load_waveform
+from noScribe.plugins.diarization_audio import load_waveform
 
 
 @pytest.fixture()
@@ -96,7 +96,7 @@ def test_load_waveform_does_not_import_torchaudio_or_torchcodec(converted_wav):
     """The prepared WAV must not activate TorchCodec's optional FFmpeg path."""
     code = (
         "import sys; "
-        "from noScribe.pyannote_mp_worker import load_waveform; "
+        "from noScribe.plugins.diarization_audio import load_waveform; "
         "waveform, rate = load_waveform(sys.argv[1]); "
         "assert waveform.shape[0] == 1 and rate == 16000; "
         "unexpected = [name for name in ('torchaudio', 'torchcodec', 'av') "

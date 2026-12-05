@@ -51,6 +51,7 @@ ja:
   voxtral_path_short: 'Voxtralエンジン：タイムスタンプなしの高速文字起こし。'
   voxtral_no_disfluencies: '注：Voxtralエンジンはフィラーオプションに対応していません。フィラーはモデルが聞き取ったとおりに書き起こされます。'
   label_add_custom_models: 'AIモデルを追加...'
+  server_manager_compression: '音声のアップロードを高速化'
   label_overlapping: 'オーバーラッピング・スピーチ：'
   label_pause: 'マークはポーズをとる：'
   label_timestamps: 'タイムスタンプ：'

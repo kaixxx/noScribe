@@ -7,12 +7,12 @@ from typing import Mapping
 from pathlib import Path
 
 from ..inference import LocalInferenceBackend, LocalWorkerSettings
-from .local_pyannote import LocalPyannotePlugin
+from .local_nemotron import LocalNemotronPlugin
+from .local_nemotron.settings import NemotronWorkerSettings
 from .local_voxtral import LocalVoxtralPlugin
 from .local_voxtral.settings import VoxtralWorkerSettings
 from .local_whisper import LocalWhisperPlugin
 from .local_whisper.settings import WhisperWorkerSettings
-from .local_pyannote.settings import PyannoteWorkerSettings
 from .settings import PluginSettingsStore
 from .remote_http import NOSCRIBE_HTTP_DRIVER, RemoteHttpPlugin
 from .remote_profiles import RemoteBackendProfile
@@ -30,13 +30,14 @@ def create_builtin_registry(
     settings: LocalWorkerSettings | None = None,
     settings_dir: Path | None = None,
     *,
+    nemotron_defaults: NemotronWorkerSettings | None = None,
     voxtral_defaults: VoxtralWorkerSettings | None = None,
     corrections_dir: Path | None = None,
 ) -> BackendRegistry:
     """Create the registry without treating built-ins as special at runtime.
 
     voxtral_defaults stand in for absent fields of Voxtral's settings file, as
-    the desktop's older config.yml entries do for Whisper and Pyannote above.
+    the desktop's older config.yml entries do for Whisper and Nemotron.
     Voxtral keeps its corrections file in `corrections_dir`, by default the
     directory above the plugin settings, else noScribe's configuration directory."""
     store = PluginSettingsStore(settings_dir) if settings_dir is not None else None
@@ -48,21 +49,15 @@ def create_builtin_registry(
             vad_threshold=settings.vad_threshold,
         ) if settings is not None else None,
     )
-    diarization_settings = PyannoteWorkerSettings.from_mapping(
-        store.load("local-pyannote") if store else {},
-        defaults=PyannoteWorkerSettings(
-            device="cpu" if settings.force_diarization_cpu else "auto",
-        ) if settings is not None else None,
-    )
-    # Keep legacy desktop consumers (including its preliminary VAD) in sync.
     if settings is not None:
         settings.cpu_threads = whisper_settings.cpu_threads
         settings.vad_threshold = whisper_settings.vad_threshold
         settings.force_whisper_cpu = whisper_settings.device == "cpu"
-        settings.force_diarization_cpu = diarization_settings.device == "cpu"
     host = LocalInferenceBackend(
-        whisper_models=whisper_models, settings=settings,
-        whisper_settings=whisper_settings, diarization_settings=diarization_settings,
+        whisper_models=whisper_models, settings=settings, whisper_settings=whisper_settings,
+    )
+    nemotron_settings = NemotronWorkerSettings.from_mapping(
+        store.load("local-nemotron") if store else {}, defaults=nemotron_defaults,
     )
     voxtral_settings = VoxtralWorkerSettings.from_mapping(
         store.load("local-voxtral") if store else {}, defaults=voxtral_defaults)
@@ -74,7 +69,7 @@ def create_builtin_registry(
             corrections_dir = Path(appdirs.user_config_dir('noScribe'))
     return BackendRegistry([
         LocalWhisperPlugin(host, whisper_models, settings_store=store),
-        LocalPyannotePlugin(host, settings_store=store),
+        LocalNemotronPlugin(host, settings=nemotron_settings, settings_store=store),
         LocalVoxtralPlugin(host, corrections_dir=corrections_dir,
                            settings=voxtral_settings, settings_store=store),
     ])

@@ -51,6 +51,7 @@ pt:
   voxtral_path_short: 'Motor Voxtral: transcrição rápida sem marcas de tempo.'
   voxtral_no_disfluencies: 'Nota: o motor Voxtral não suporta a opção de disfluências; os vícios de linguagem são transcritos como o modelo os ouve.'
   label_add_custom_models: 'Adicionar modelo de IA...'  
+  server_manager_compression: 'Acelerar o envio de áudio'
   label_overlapping: 'Sobreposição:'
   label_pause: 'Marcar pausas:'
   label_timestamps: 'Registos temporais:'

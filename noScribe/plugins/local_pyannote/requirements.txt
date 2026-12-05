@@ -1,0 +1,2 @@
+pyannote.audio>=4
+matplotlib>=3.11

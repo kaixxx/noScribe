@@ -58,6 +58,8 @@ de:
   server_manager_url: 'Server-URL:'
   server_manager_api_key: 'API-Key:'
   server_manager_enabled: 'Aktiviert'
+  server_manager_compression: 'Audioübertragung beschleunigen'
+  server_manager_compression_unavailable: 'Dieser Server unterstützt keinen Opus-Upload. noScribe verwendet FLAC.'
   server_manager_disabled_suffix: ' (deaktiviert)'
   server_manager_delete: 'Löschen'
   server_manager_close: 'Schließen'
@@ -115,6 +117,9 @@ de:
   audio_conversion_finished: 'Umwandlung fertig.'
   audio_conversion_skipped_invalid_packets: '%{count} fehlerhafte Audiopakete wurden übersprungen.'
   start_identifying_speakers: 'Sprecher:innen identifizieren...'
+  loading_nemotron: "Nemotron laden"
+  nemotron_cuda_retry: "Nemotron ist auf CUDA fehlgeschlagen. Neuer Versuch auf der CPU."
+  nemotron_all_speakers: "Nemotron verwendet alle acht Sprecherkan?le. Weitere Stimmen k?nnen zusammengefasst oder ?bersehen werden."
   loading_pyannote: 'Pyannote laden'
   streaming_audio: 'Audio wird zum Server gestreamt...'
   start_canceling: 'Abbrechen läuft...'
@@ -152,6 +157,7 @@ de:
   err_invalid_time_string: 'Das ist keine korrekte Zeitangabe: "%{time}"'
   err_options: 'Fehler in den Optionen'
   err_remote_backend_connection: 'Verbindung zum Remote-Backend „%{name}“ nicht möglich.'
+  err_remote_backend_job: 'Die Verarbeitung auf dem Remote-Backend „%{name}“ ist fehlgeschlagen.'
   err_remote_backend_refresh: 'Die konfigurierten Remote-Backends konnten nicht aktualisiert werden.'
   err_unsupported_output_format: 'Fehler: Ausgabeformat "%{file_type}" wird nicht unterstützt.'
   err_no_audio_file: 'Fehler: Bitte eine Audiodatei wählen.'
