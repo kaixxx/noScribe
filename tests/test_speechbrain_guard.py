@@ -29,7 +29,7 @@ REPO = Path(__file__).resolve().parents[1]
 LOAD = """
 import sys
 from pyannote.audio import Pipeline
-from noScribe.pyannote_mp_worker import hide_speechbrain
+from noScribe.plugins.local_pyannote.worker import hide_speechbrain
 path = {path!r}
 {call}
 print("speechbrain left in sys.modules:", "speechbrain" in sys.modules)

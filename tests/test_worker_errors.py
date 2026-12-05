@@ -65,7 +65,8 @@ def test_chained_error_retains_trace_and_classification():
     ('whisper_mp_worker', 'faster_whisper'), ('pyannote_mp_worker', 'torch'),
 ])
 def test_workers_report_import_errors_before_device_selection(monkeypatch, worker_module, failing_import):
-    from noScribe import whisper_mp_worker, pyannote_mp_worker
+    from noScribe import whisper_mp_worker
+    from noScribe.plugins.local_pyannote import worker as pyannote_mp_worker
     module = {'whisper_mp_worker': whisper_mp_worker, 'pyannote_mp_worker': pyannote_mp_worker}[worker_module]
     original_import = builtins.__import__
 
@@ -159,7 +160,9 @@ def test_parent_preserves_failure_details_and_last_state(monkeypatch, component,
                 'test.wav', inference.ModelRef('local-whisper', 'precise')),
                 on_segment=lambda segment: None)
         else:
-            backend.diarize(inference.DiarizationRequest('test.wav'))
+            from noScribe.plugins.local_nemotron import LocalNemotronPlugin
+
+            LocalNemotronPlugin(backend).diarize(inference.DiarizationRequest('test.wav'))
     error = caught.value
     assert error.device == 'cuda'
     assert error.stage == 'model_loading'

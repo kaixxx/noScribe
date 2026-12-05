@@ -1,0 +1,7 @@
+# Additional Python packages for the server target, on top of requirements-cu128.lock.
+# Dependencies already pinned by the CUDA lock (including pydantic, anyio, click,
+# h11 and annotated-doc) are reused. The server build checks the combined set.
+fastapi==0.165.1
+opentelemetry-api==1.45.3
+starlette==1.10.0
+uvicorn==0.55.0

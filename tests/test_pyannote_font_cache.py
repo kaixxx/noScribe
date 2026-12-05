@@ -34,7 +34,7 @@ STANDIN = textwrap.dedent("""
 
 PROBE = textwrap.dedent("""
     import queue
-    from noScribe.pyannote_mp_worker import pyannote_proc_entrypoint
+    from noScribe.plugins.local_pyannote.worker import pyannote_proc_entrypoint
     q = queue.Queue()
     pyannote_proc_entrypoint({"audio_path": "unused.wav"}, q)
     while not q.empty():

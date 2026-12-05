@@ -48,6 +48,7 @@ ja:
   warn_speaker_names_more_speakers: '入力された名前（%{n_names}件）より多くの話者が検出されました。余分な話者には代わりに、名前の付いた話者に続く番号が登場順に付きます。'
   label_whisper_model: 'モデル：'
   label_add_custom_models: 'AIモデルを追加...'
+  server_manager_compression: '音声のアップロードを高速化'
   label_overlapping: 'オーバーラッピング・スピーチ：'
   label_pause: 'マークはポーズをとる：'
   label_timestamps: 'タイムスタンプ：'

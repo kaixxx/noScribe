@@ -3,11 +3,8 @@ import os
 import sys
 
 from PyInstaller.utils.hooks import collect_data_files
-from PyInstaller.utils.hooks import collect_dynamic_libs
 from PyInstaller.utils.hooks import collect_submodules
-from PyInstaller.utils.hooks import collect_all
 from PyInstaller.utils.hooks import copy_metadata
-from PyInstaller.utils.hooks import get_package_paths
 
 block_cipher = None
 project_root = os.path.abspath(os.path.join(SPECPATH, '..'))
@@ -34,38 +31,18 @@ noScribe_datas += [
 ('../prompts/prompt_nd.yml', 'prompts/'), 
 ('../README.md', '.')]
 noScribe_datas += collect_data_files('customtkinter')
-noScribe_datas += collect_data_files('noScribe.plugins', includes=['**/backend.json'])
+noScribe_datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_whisper/backend.json'])
 noScribe_datas += copy_metadata('AdvancedHTMLParser')
 noScribe_datas += collect_data_files('faster_whisper')
 
-# for pyannote:
-noScribe_datas += [('../pyannote/', './pyannote/')]
-noScribe_datas += collect_data_files('lightning')
-noScribe_datas += collect_data_files('gradio')
-noScribe_datas += collect_data_files('lightning_fabric')
-noScribe_datas += collect_data_files('pyannote')
-noScribe_datas += copy_metadata('filelock')
-noScribe_datas += copy_metadata('tqdm')
-# noScribe_datas += copy_metadata('regex')
-noScribe_datas += copy_metadata('requests')
-noScribe_datas += copy_metadata('packaging')
-noScribe_datas += copy_metadata('numpy')
-noScribe_datas += copy_metadata('scipy')
-noScribe_datas += copy_metadata('tokenizers')
-noScribe_datas += copy_metadata('pyannote.audio')
-noScribe_datas += copy_metadata('pyannote.core')
-noScribe_datas += copy_metadata('pyannote.database')
-noScribe_datas += copy_metadata('pyannote.metrics')
-noScribe_datas += copy_metadata('pyannote.pipeline')
-noScribe_binaries += collect_dynamic_libs('pyannote')
-noScribe_binaries += collect_dynamic_libs('torchvision')
-_, torchvision_path = get_package_paths('torchvision')
-torchvision_stable_extension = os.path.join(torchvision_path, '_C_stable.pyd')
-if os.path.exists(torchvision_stable_extension):
-    noScribe_binaries.append((torchvision_stable_extension, 'torchvision'))
-noScribe_hiddenimports += collect_submodules('pyannote')
-noScribe_hiddenimports += collect_submodules('scipy')
-# noScribe_hiddenimports += ['scipy._lib.array_api_compat.numpy.fft']
+sys.path.insert(0, project_root)
+from noScribe.plugins.local_nemotron.assets import verify_model
+
+noScribe_datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
+noScribe_hiddenimports.append('librosa')  # its PyInstaller hook collects the lazy modules
+noScribe_hiddenimports.append('scipy._cyutility')  # imported from SciPy's Cython extensions
+noScribe_hiddenimports += collect_submodules('transformers.models.nemotron3_diarization')
+noScribe_hiddenimports += collect_submodules('transformers.models.nemotron_asr_streaming')
 
 noScribe_a = Analysis(
     ['../noScribe/__main__.py'],
@@ -78,7 +55,10 @@ noScribe_a = Analysis(
     runtime_hooks=[],
     # The inference server is deployed from source and is not part of the
     # desktop application bundle.
-    excludes=['speechbrain', 'noScribe.server', 'uvicorn'],
+    # Optional Torch extensions in a developer environment can otherwise
+    # trigger Transformers' vision or media imports in the frozen worker.
+    excludes=['noScribe.plugins.local_pyannote', 'noScribe.server', 'uvicorn',
+              'torchvision', 'torchaudio', 'torchcodec'],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,

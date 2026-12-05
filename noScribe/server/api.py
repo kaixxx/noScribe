@@ -16,7 +16,12 @@ from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ..http_api_protocol import NOSCRIBE_HTTP_API_PROTOCOL_VERSION
+from ..http_api_protocol import (
+    AUDIO_UPLOAD_CONTENT_TYPES,
+    NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
+    OPUS_UPLOAD_FEATURE,
+)
+from ..worker_errors import WorkerError, WorkerRetryError
 from .config import ServerConfig
 from .jobs import (
     InvalidJobState,
@@ -32,6 +37,31 @@ from .storage import prepare_runtime_directory
 
 MAX_RESERVATION_JSON_BYTES = 64 * 1024
 _END = object()
+_AUDIO_SUFFIX_BY_CONTENT_TYPE = {
+    **{mime: suffix for suffix, mime in AUDIO_UPLOAD_CONTENT_TYPES.items()},
+    "audio/x-flac": ".flac",
+    "audio/opus": ".opus",
+    "application/ogg": ".opus",
+}
+_BINARY_CONTENT_TYPE = "application/octet-stream"
+
+
+def _audio_content_type(request: Request) -> str:
+    return request.headers.get("content-type", "").partition(";")[0].strip().lower()
+
+
+def _failure_details(error: Exception) -> dict:
+    """Report worker metadata without copying exception messages or tracebacks."""
+    if isinstance(error, WorkerRetryError):
+        error = error.cpu_error
+    if not isinstance(error, WorkerError):
+        return {"exception_type": type(error).__name__}
+    fields = ("exception_type", "stage", "device", "classification", "exitcode")
+    return {
+        field: getattr(error, field)
+        for field in fields
+        if getattr(error, field) is not None
+    }
 
 
 class WorkflowProcessor(Protocol):
@@ -91,12 +121,13 @@ class InferenceService:
         snapshot: JobSnapshot,
         token: str,
     ) -> Path:
-        if request.headers.get("content-type", "").split(";", 1)[0] not in {
-            "audio/flac",
-            "audio/x-flac",
-            "application/octet-stream",
-        }:
-            raise HTTPException(415, "Expected a FLAC audio request body.")
+        suffix = Path(snapshot.audio_filename).suffix.casefold()
+        content_type = _audio_content_type(request)
+        if (
+            content_type != _BINARY_CONTENT_TYPE
+            and _AUDIO_SUFFIX_BY_CONTENT_TYPE.get(content_type) != suffix
+        ):
+            raise HTTPException(415, "Content-Type must match the reserved FLAC or Opus audio.")
         content_length = request.headers.get("content-length")
         if content_length is not None:
             try:
@@ -109,7 +140,7 @@ class InferenceService:
         self.scheduler.begin_upload(snapshot.job_id, token)
         try:
             descriptor, filename = tempfile.mkstemp(
-                prefix="upload-", suffix=".flac", dir=self.config.runtime_dir
+                prefix="upload-", suffix=suffix, dir=self.config.runtime_dir
             )
         except OSError as error:
             # begin_upload owns the sole processing slot.  Release it even if
@@ -186,18 +217,20 @@ class InferenceService:
             timer.daemon = True
             timer.start()
             error_code = None
+            diagnostics = None
             try:
                 self.scheduler.begin_processing(snapshot.job_id, token)
                 self.processor.process(
                     snapshot, audio_path, emit, cancel_event.is_set
                 )
-            except Exception:
+            except Exception as error:
                 if timed_out.is_set():
                     error_code = "job_timeout"
                 elif cancel_event.is_set():
                     error_code = "job_cancelled"
                 else:
                     error_code = "server_job_failed"
+                    diagnostics = _failure_details(error)
             finally:
                 timer.cancel()
                 # A timeout callback must finish before a new job can use the
@@ -205,8 +238,10 @@ class InferenceService:
                 timer.join()
                 try:
                     audio_path.unlink(missing_ok=True)
-                except OSError:
-                    error_code = 'server_job_failed'
+                except OSError as error:
+                    if error_code is None:
+                        error_code = "server_job_failed"
+                        diagnostics = {**_failure_details(error), "stage": "cleanup"}
                 with self._lock:
                     self._cancel_events.pop(snapshot.job_id, None)
                     if cancel_event.is_set():
@@ -217,8 +252,12 @@ class InferenceService:
                     else:
                         self.scheduler.complete(snapshot.job_id, token)
                 if not cancel_event.is_set():
-                    emit({"type": "result", "ok": not bool(error_code),
-                          **({"error": error_code} if error_code else {})})
+                    result = {"type": "result", "ok": error_code is None}
+                    if error_code is not None:
+                        result["error"] = error_code
+                    if diagnostics is not None:
+                        result["diagnostics"] = diagnostics
+                    emit(result)
                 else:
                     try:
                         events.put_nowait({"type": "result", "ok": False,
@@ -316,7 +355,7 @@ def create_app(
         return {
             "protocol_version": NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
             "server_version": app.version,
-            "features": ["queued_workflows"],
+            "features": ["queued_workflows", OPUS_UPLOAD_FEATURE],
             "data": processor.list_models(),
         }
 
@@ -343,8 +382,9 @@ def create_app(
 
         if body.audio.size > config.max_upload_bytes:
             raise HTTPException(413, "Reserved audio is too large.")
-        if not body.audio.filename.casefold().endswith(".flac"):
-            raise HTTPException(400, "Server workflows require FLAC audio.")
+        filename = Path(body.audio.filename).name
+        if Path(filename).suffix.casefold() not in AUDIO_UPLOAD_CONTENT_TYPES:
+            raise HTTPException(400, "Server workflows require .flac or .opus audio.")
         operations = [task.type for task in body.tasks]
         if len(set(operations)) != len(operations):
             raise HTTPException(422, "A workflow may contain each task type once.")
@@ -355,7 +395,7 @@ def create_app(
             processor.validate_tasks(tasks)
             admission = scheduler.submit(
                 tasks,
-                audio_filename=Path(body.audio.filename).name,
+                audio_filename=filename,
                 audio_size=body.audio.size,
             )
         except QueueFull as error:
@@ -401,6 +441,12 @@ def create_app(
         request: Request,
         task: JobTask,
     ):
+        content_type = _audio_content_type(request)
+        suffix = _AUDIO_SUFFIX_BY_CONTENT_TYPE.get(content_type)
+        if content_type == _BINARY_CONTENT_TYPE:
+            suffix = ".flac"
+        if suffix is None:
+            raise HTTPException(415, "Expected a FLAC or Ogg Opus audio request body.")
         content_length = request.headers.get("content-length")
         if content_length is None:
             raise HTTPException(411, "Content-Length is required.")
@@ -416,7 +462,7 @@ def create_app(
             processor.validate_tasks((task,))
             admission = scheduler.submit(
                 (task,),
-                audio_filename="audio.flac",
+                audio_filename=f"audio{suffix}",
                 audio_size=audio_size,
                 allow_queue=False,
             )

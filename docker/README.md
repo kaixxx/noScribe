@@ -7,11 +7,12 @@ not wanted. For desktop use, the regular installers from
 [noscribe.de](https://noscribe.de) are the more comfortable choice.
 
 The standalone API server dependencies (`fastapi` and `uvicorn`) are excluded
-from this CLI image, as is PyInstaller. Deploy the API server separately using
-[its deployment guide](../noScribe/server/README.md).
+from the default CLI build, as is PyInstaller. The same Dockerfile has a
+dedicated `server` target. See the [server image guide](../noScribe/server/README.md#docker-on-linux)
+for its build, configuration and deployment.
 
 Everything runs locally inside the container. The image contains the Whisper
-and pyannote models, so nothing is downloaded at runtime and no audio leaves
+and the Nemotron diarization model, so nothing is downloaded at runtime and no audio leaves
 the machine. (Only the GUI mode contacts GitHub on start to look for a new
 noScribe release, as the desktop app does; `check_for_update` in `config.yml`
 turns that off.)
@@ -38,6 +39,8 @@ revision and verified by SHA-256:
 |-----------|-------------------------------------------------------|
 | `precise` | `dropbox-dash/faster-whisper-large-v3-turbo` (fp16), the default |
 | `fast`    | `mukowaty/faster-whisper-int8` (large-v3-turbo, int8) |
+
+Run `git lfs pull` before building to materialize the bundled Nemotron checkpoint.
 
 A local `models/` folder is ignored (see `docker/Dockerfile.dockerignore`).
 
@@ -263,6 +266,7 @@ image built here.
 | `docker/constraints.txt`         | hand-maintained version pins                    |
 | `docker/requirements.lock`       | generated package list of the tested image      |
 | `docker/requirements-cu128.lock` | the same for the GPU (CUDA) variant             |
+| `docker/requirements-server.lock` | additional pinned API dependencies for the CUDA server target |
 | `docker/update-lock.sh`          | regenerates the lock files                      |
 | `.github/workflows/docker-image.yml` | builds, tests and publishes the CPU image   |
 | `docker/image_release.py`        | checks which stable release may publish `latest` |

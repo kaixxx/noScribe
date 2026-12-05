@@ -8,6 +8,7 @@ pytest.importorskip("tkinter")
 
 from noScribe import main
 from noScribe.inference import InferenceWorkerError
+from noScribe.jobs import JobStatus, TranscriptionJob, TranscriptionQueue
 from noScribe.main import App, _gui_error_message
 
 
@@ -47,6 +48,42 @@ def test_main_thread_ui_work_runs_immediately():
     assert app._ui_tasks.empty()
 
 
+def test_log_stop_button_can_cancel_audio_conversion_before_progress():
+    class Button:
+        state = None
+
+        def configure(self, state=None, **_kwargs):
+            if state is not None:
+                self.state = state
+
+    app = _app_stub()
+    app.queue = TranscriptionQueue()
+    app.queue_run_btn = Button()
+    app.queue_stop_btn = Button()
+    app.queue_clear_btn = Button()
+    app.log_stop_btn = Button()
+    app.update_queue_table = app.update_queue_controls
+    app.update_queue_controls()
+    assert app.log_stop_btn.state == app.queue_stop_btn.state == main.ctk.DISABLED
+
+    job = TranscriptionJob()
+    app.queue.add_job(job)
+    job.set_running()
+    worker = threading.Thread(target=app.update_queue_controls)
+    worker.start()
+    worker.join()
+    assert app.log_stop_btn.state == main.ctk.DISABLED
+
+    app._ui_tasks.get_nowait()()
+    assert app.log_stop_btn.state == app.queue_stop_btn.state == main.ctk.NORMAL
+    assert app.on_queue_stop(ask_before_canceling=False)
+    assert app.cancel and job.status == JobStatus.CANCELING
+
+    job.set_canceled()
+    app.update_queue_controls()
+    assert app.log_stop_btn.state == app.queue_stop_btn.state == main.ctk.DISABLED
+
+
 def test_background_progress_messages_replace_one_line_atomically():
     class FakeTextbox:
         def __init__(self):
@@ -73,6 +110,7 @@ def test_background_progress_messages_replace_one_line_atomically():
     app = _app_stub()
     app.log_textbox = FakeTextbox()
     app.log_len = len(app.log_textbox.text)
+    app._screen_log_line_live = True
     app.log_file = None
 
     worker = threading.Thread(target=lambda: (
@@ -180,3 +218,23 @@ def test_progress_lines_from_worker_replace_each_other():
         app._ui_tasks.get_nowait()()
 
     assert app.log_textbox.text == "Speaker identification\nsegmentation: 20%"
+
+
+def test_log_message_after_live_progress_starts_a_new_line(capsys):
+    app = _app_stub()
+    app.log_file = io.StringIO()
+    app.log_len = 0
+    app.log_textbox = _FakeLogTextbox()
+
+    app.logr("diarization: 0%")
+    app.logn("Nemotron: Using cpu")
+    app.logr("diarization: 20%")
+    app.logr("diarization: 100%")
+    app.logn()
+
+    assert app.log_textbox.text == "diarization: 0%\nNemotron: Using cpu\ndiarization: 100%\n"
+    assert app.log_len == len(app.log_textbox.text)
+    assert app.log_file.getvalue().splitlines() == [
+        "diarization: 0%", "Nemotron: Using cpu", "diarization: 20%", "diarization: 100%", "",
+    ]
+    assert "diarization: 0%\nNemotron: Using cpu\n" in capsys.readouterr().out

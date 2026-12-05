@@ -8,7 +8,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from .inference import LOCAL_DIARIZATION_BACKEND, LOCAL_WHISPER_BACKEND
+from .inference import LOCAL_NEMOTRON_BACKEND, LOCAL_WHISPER_BACKEND
 from .models import ModelRef
 
 
@@ -45,6 +45,7 @@ class TranscriptionJob:
         self.transcript_file: str = ''
         self.has_partial_transcript: bool = False
         self.whisper_cpu_fallback: bool = False
+        self.nemotron_cpu_fallback: bool = False
         self.pyannote_cpu_fallback: bool = False
         self.gpu_errors: dict = {}
 
@@ -54,7 +55,7 @@ class TranscriptionJob:
         self.language: Optional[str] = None
         self.multilingual: bool = False
         self.transcription_model = ModelRef(LOCAL_WHISPER_BACKEND, 'precise')
-        self.diarization_model = ModelRef(LOCAL_DIARIZATION_BACKEND, 'default')
+        self.diarization_model = ModelRef(LOCAL_NEMOTRON_BACKEND, 'default')
 
         self.diarization_enabled: bool = True
         self.num_speakers: Optional[int] = None
@@ -72,6 +73,7 @@ class TranscriptionJob:
 
     def set_running(self) -> None:
         self.whisper_cpu_fallback = False
+        self.nemotron_cpu_fallback = False
         self.pyannote_cpu_fallback = False
         self.gpu_errors = {}
         self.status = JobStatus.AUDIO_CONVERSION

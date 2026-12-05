@@ -6,8 +6,8 @@ that add or change an inference backend. Read it together with `manifest.py`,
 
 ## Directory layout
 
-Shared infrastructure lives directly in this package. Every backend shipped
-with noScribe has its own importable subpackage:
+Shared infrastructure lives directly in this package. Each backend has its own
+importable subpackage:
 
 ```text
 plugins/
@@ -19,10 +19,19 @@ plugins/
 │   ├── __init__.py
 │   ├── plugin.py
 │   └── backend.json
+├── local_nemotron/
+│   ├── backend.json
+│   ├── plugin.py
+│   ├── settings.py
+│   ├── worker.py
+│   ├── segmentation.py
+│   └── model/
 └── local_pyannote/
-    ├── __init__.py
+    ├── backend.json
     ├── plugin.py
-    └── backend.json
+    ├── settings.py
+    ├── worker.py
+    └── model/
 ```
 
 Python package names use underscores. Public backend IDs use hyphens. For
@@ -43,7 +52,7 @@ separate from writable settings so updates need not overwrite user choices.
 
 `PluginSettingsStore` supplies `path_for()`, `load()` and atomic `save()` without
 knowing any plugin-specific fields. Each plugin defines and validates its own
-settings class (see `local_whisper/settings.py` and `local_pyannote/settings.py`).
+settings class (see `local_whisper/settings.py` and `local_nemotron/settings.py`).
 An independently installed plugin can use the same store with its own manifest
 ID; adding settings does not require adding fields to the central app config.
 IDs used as settings filenames must start with an ASCII letter or digit and
@@ -57,13 +66,13 @@ cpu_threads: 8
 vad_threshold: 0.5
 ```
 
-And `local-pyannote.yml`:
+And `local-nemotron.yml`:
 
 ```yaml
 device: cuda
 ```
 
-Whisper accepts `auto`, `cpu`, `cuda`; Pyannote additionally accepts `mps`.
+Whisper accepts `auto`, `cpu`, `cuda`; Nemotron additionally accepts `mps`.
 `auto` retains automatic device selection and permits one CPU retry for a
 classified GPU failure or a native worker crash after CUDA was selected.
 Desktop and server retries apply only to the current task, without prompts or
@@ -85,6 +94,19 @@ or automatic loading of arbitrary downloaded code. External worker discovery,
 packaging, installation, updates and verification remain future plugin-manager
 work; bundled plugins continue to be constructed by `factory.py`.
 
+## Diarization models
+
+The built-in registry ships Nemotron. Its adapter, worker, settings and offline
+checkpoint live under `local_nemotron/`. For a source checkout, use `git lfs pull`
+to materialize the model before running a transcription or building a package.
+The worker uses the model files next to it.
+
+Pyannote's adapter, worker and model files remain under `local_pyannote/`.
+An explicitly selected Pyannote backend can receive a requested number of
+speakers and uses the existing interval assignment. The built-in registry
+does not register it. The desktop setting `diarization_engine: pyannote`
+can select it when the chosen server already offers it.
+
 ## Remote backend profiles
 
 Remote server connections are configured independently from `config.yml`.
@@ -105,6 +127,7 @@ id: ifs-server
 name: IfS-Server
 driver: noscribe-http-v1
 enabled: true
+compression: false
 url: https://noscribe.example.org
 api_key: secret
 ```
@@ -119,6 +142,9 @@ text, so profile files must be protected like other credentials.
 
 The desktop GUI exposes these files through **Add or manage server...** at the
 end of the model menu. It can create, edit, enable, test, and delete profiles.
+The **Speed up audio uploads** checkbox stores `compression: true` in the profile and
+selects mono Opus at 48 kbit/s when the server advertises `opus_upload`.
+The default is FLAC. Older servers continue to receive FLAC.
 Changes are synchronized with the backend registry immediately; profile
 changes are blocked while an inference backend is active.
 
@@ -161,7 +187,7 @@ or external plugin may instead advertise models from several engines.
 - `remote`: a configuration package using a driver bundled with noScribe.
   The bundled `noscribe-http-v1` driver is implemented in `remote_http/`.
 
-Whisper and Pyannote currently use `builtin`, so they continue to share the
+Whisper and Nemotron use `builtin`, so they share the
 same PyInstaller runtime and dependencies. The execution type is packaging
 metadata; all plugins are exposed through the same registry interface.
 
@@ -190,7 +216,7 @@ Servers that advertise the `queued_workflows` feature use a two-phase job
 protocol. `POST /v1/audio/jobs` reserves an atomic list of transcription and/or
 diarization tasks without uploading audio. The client polls the returned job
 with its short-lived capability token. Only after the state changes to
-`ready_for_upload` does it send the raw FLAC body to the job's `/audio`
+`ready_for_upload` does it send the raw FLAC or Ogg Opus body to the job's `/audio`
 endpoint. One workflow therefore uploads its recording exactly once.
 
 The response is an `application/x-ndjson` stream. Worker events include a
@@ -206,9 +232,9 @@ continue to use the legacy multipart `/v1/audio/transcriptions` and
 Before any remote request, the desktop pipeline extracts and converts the
 selected recording range to lossless 16 kHz mono FLAC. The driver refuses other
 file extensions, preventing the existing WAV working file or an original
-video from being uploaded accidentally. When a selected remote profile also
-offers diarization, noScribe automatically uses that profile's diarization
-model; otherwise it falls back to local Pyannote.
+video from being uploaded accidentally. The desktop uses Nemotron on the
+selected server when offered. Otherwise, it runs the bundled Nemotron locally.
+Pyannote requires explicit selection and availability.
 
 ### Development dummy server
 
@@ -244,6 +270,11 @@ respond with the event shapes already used by the built-in multiprocessing
 workers: `log`, `status`, `progress`, `segment`, and `result`. A `result` event
 always contains an `ok` flag. Only one inference request is active per worker;
 therefore the current event envelope does not need to repeat the request ID.
+
+A diarization worker reports the progress of the full task as
+`{"type":"progress","step":"diarization","pct":0}`. Each worker calculates
+its own percentage, from 0 to 100. It reports 100 after preparing a successful
+result. The server forwards the same percentage to the client.
 
 Manifest and protocol versions are checked before a plugin is registered.
 Downloading, signature verification, and discovery of an installed-plugin
