@@ -5,10 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import threading
-import time
 import uuid
-from email import policy
-from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -35,7 +32,7 @@ class DummyInferenceHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if not self._authenticate():
             return
-        if self.path == "/v1/models":
+        if self.path == "/noscribe/models":
             self._send_json(200, {
                 "protocol_version": 2,
                 "server_version": "dummy-1",
@@ -56,7 +53,7 @@ class DummyInferenceHandler(BaseHTTPRequestHandler):
                 ],
             })
             return
-        prefix = "/v1/audio/jobs/"
+        prefix = "/noscribe/jobs/"
         if self.path.startswith(prefix):
             job_id = self.path[len(prefix):]
             with self.server.jobs_lock:
@@ -70,7 +67,7 @@ class DummyInferenceHandler(BaseHTTPRequestHandler):
                 "position": 0,
             })
             return
-        if self.path == "/health":
+        if self.path == "/noscribe/health":
             self._send_json(200, {"ok": True})
             return
         self._send_json(404, {"error": "Not found"})
@@ -78,69 +75,30 @@ class DummyInferenceHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._authenticate():
             return
-        if self.path == "/v1/audio/jobs":
+        if self.path == "/noscribe/jobs":
             self._reserve_workflow()
             return
-        workflow_prefix = "/v1/audio/jobs/"
+        workflow_prefix = "/noscribe/jobs/"
         if self.path.startswith(workflow_prefix) and self.path.endswith("/audio"):
             job_id = self.path[len(workflow_prefix):-len("/audio")]
             self._run_workflow(job_id)
             return
-        if self.path not in {
-            "/v1/audio/transcriptions",
-            "/v1/audio/diarizations",
-        }:
-            self._send_json(404, {"error": "Not found"})
-            return
-        try:
-            fields, uploaded_file = self._read_multipart()
-        except ValueError as error:
-            self._send_json(400, {"error": str(error)})
-            return
-        if fields.get("response_format") != "noscribe_jsonl":
-            self._send_json(400, {"error": "response_format must be noscribe_jsonl"})
-            return
-        if not uploaded_file[0].lower().endswith(".flac"):
-            self._send_json(400, {"error": "The uploaded audio must be FLAC"})
-            return
-
-        job_id = f"job-{uuid.uuid4().hex}"
-        cancel_event = threading.Event()
-        with self.server.jobs_lock:
-            self.server.jobs[job_id] = cancel_event
-        try:
-            events = (
-                self._transcription_events(fields)
-                if self.path == "/v1/audio/transcriptions"
-                else self._diarization_events(fields)
-            )
-            self._send_event_stream(job_id, cancel_event, events)
-        finally:
-            with self.server.jobs_lock:
-                self.server.jobs.pop(job_id, None)
+        self._send_json(404, {"error": "Not found"})
 
     def do_DELETE(self) -> None:
         if not self._authenticate():
             return
-        prefix = (
-            "/v1/audio/jobs/"
-            if self.path.startswith("/v1/audio/jobs/")
-            else "/v1/jobs/"
-        )
+        prefix = "/noscribe/jobs/"
         if not self.path.startswith(prefix):
             self._send_json(404, {"error": "Not found"})
             return
         job_id = self.path[len(prefix):]
         with self.server.jobs_lock:
             job = self.server.jobs.get(job_id)
-        if job is None:
+        if job is None or not self._job_token_matches(job):
             self._send_json(404, {"error": "Unknown job"})
             return
-        if prefix == "/v1/audio/jobs/" and not self._job_token_matches(job):
-            self._send_json(404, {"error": "Unknown job"})
-            return
-        cancel_event = job["cancel"] if isinstance(job, dict) else job
-        cancel_event.set()
+        job["cancel"].set()
         self.send_response(204)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -251,44 +209,6 @@ class DummyInferenceHandler(BaseHTTPRequestHandler):
             return True
         self._send_json(401, {"error": "Invalid or missing API key"})
         return False
-
-    def _read_multipart(self) -> tuple[dict[str, str], tuple[str, bytes]]:
-        content_type = self.headers.get("Content-Type", "")
-        if not content_type.startswith("multipart/form-data"):
-            raise ValueError("Expected a multipart/form-data request")
-        try:
-            length = int(self.headers.get("Content-Length", ""))
-        except ValueError as error:
-            raise ValueError("Missing or invalid Content-Length") from error
-        if length <= 0 or length > MAX_UPLOAD_BYTES:
-            raise ValueError("Upload size is invalid or exceeds 512 MiB")
-        body = self.rfile.read(length)
-        message = BytesParser(policy=policy.default).parsebytes(
-            b"Content-Type: " + content_type.encode("ascii")
-            + b"\r\nMIME-Version: 1.0\r\n\r\n" + body
-        )
-        if not message.is_multipart():
-            raise ValueError("Invalid multipart body")
-
-        fields: dict[str, str] = {}
-        uploaded_file: tuple[str, bytes] | None = None
-        for part in message.iter_parts():
-            name = part.get_param("name", header="content-disposition")
-            if not name:
-                continue
-            payload = part.get_payload(decode=True) or b""
-            filename = part.get_filename()
-            if name == "file" and filename:
-                uploaded_file = (filename, payload)
-            elif filename is None:
-                fields[name] = payload.decode(part.get_content_charset() or "utf-8")
-        if uploaded_file is None:
-            raise ValueError("Multipart request has no audio file")
-        if not uploaded_file[1]:
-            raise ValueError("Uploaded audio file is empty")
-        if not fields.get("model"):
-            raise ValueError("Multipart request has no model")
-        return fields, uploaded_file
 
     def _send_event_stream(
         self,
@@ -408,7 +328,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     server = create_server("127.0.0.1", args.port, args.token, args.delay)
-    url = f"http://127.0.0.1:{server.server_port}"
+    url = f"http://127.0.0.1:{server.server_port}/noscribe"
     print(f"noScribe dummy server listening on {url}")
     print("Use this development profile:")
     print(

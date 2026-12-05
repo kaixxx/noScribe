@@ -1,8 +1,7 @@
 # noScribe inference server
 
-Client and server must both support HTTP protocol version 2. Version 1 clients
-cannot replace streamed partial transcripts on a CPU retry and must be updated
-together with the server. The URL prefix remains `/v1`.
+The native API uses the `/noscribe` namespace. Update the server, reverse proxy,
+and desktop client together when migrating from the previous routes.
 
 The server reuses the same `local-whisper` and `local-nemotron` plugins as the
 desktop application. It accepts atomic workflows containing transcription,
@@ -155,8 +154,8 @@ services:
 ```bash
 export NOSCRIBE_RELEASE=0.8.0-r1-cuda
 docker compose up -d --no-build
-curl -fsS http://127.0.0.1:8766/health
-curl -fsS http://127.0.0.1:8766/v1/models
+curl -fsS http://127.0.0.1:8766/noscribe/health
+curl -fsS http://127.0.0.1:8766/noscribe/models
 ```
 
 On Linux, host networking lets the host's authenticated HTTPS proxy reach the
@@ -185,7 +184,7 @@ services:
 Set `NOSCRIBE_PROXY_IMAGE` to your versioned Nginx image with
 `auth_request` support. Prepare the HTTPS site, TLS files and authentication
 upstream using the [reverse-proxy example](../../deploy/nginx/noscribe.conf.example).
-Point the authentication subrequest to your actual gateway. Keep `/health`
+Point the authentication subrequest to your actual gateway. Keep `/noscribe/health`
 internal or apply the same authentication to it before exposing it. Set the
 noScribe upstream to `http://127.0.0.1:8766` and publish only proxy port 443.
 For a direct worker health check in this layout, run the request from inside
@@ -213,15 +212,21 @@ docker compose -f compose.yml -f compose.proxy.yml up -d --no-build --force-recr
 ```
 
 If the proxy is also being replaced, recreate both services together so the
-worker joins the new proxy namespace. Check `/health` and `/v1/models` after the
-switch.
+worker joins the new proxy namespace. After the switch, check the deployed
+version's health and model discovery endpoints. For this version, use
+`/noscribe/health` and `/noscribe/models`.
 
 ## Queue and upload protocol
 
-Reserve a job without audio:
+Check worker availability with `GET /noscribe/health`. Discover the models, their
+capabilities, and feature flags with `GET /noscribe/models`. The desktop client
+requires `protocol_version: 2` and the `queued_workflows` flag.
+
+Reserve a job without audio. Use a single entry in `tasks` for transcription
+or diarization on its own.
 
 ```http
-POST /v1/audio/jobs
+POST /noscribe/jobs
 Content-Type: application/json
 
 {
@@ -243,17 +248,18 @@ Content-Type: application/json
 
 Nemotron estimates the speaker count automatically, including when a client supplies `num_speakers`.
 
-The response contains `job_id`, `job_token`, `state`, and `position`. Poll with
-the token in `X-noScribe-Job-Token`. Once the state is `ready_for_upload`, send
-the audio bytes as the raw request body. Use the `.flac` filename extension
-and `audio/flac` for 16 kHz mono FLAC. For Ogg Opus, use `.opus` and
-`audio/ogg`. Opus support is advertised as `opus_upload` by `/v1/models`.
+The response contains `job_id`, `job_token`, `state`, and `position`. Poll
+`GET /noscribe/jobs/{job_id}` with the token in `X-noScribe-Job-Token`. Once
+the state is `ready_for_upload`, send the audio bytes as the raw request body.
+Use the `.flac` filename extension and `audio/flac` for 16 kHz mono FLAC.
+For Ogg Opus, use `.opus` and
+`audio/ogg`. Opus support is advertised as `opus_upload` by `/noscribe/models`.
 
 Reservation JSON is limited to 64 KiB and one workflow contains at most two
 tasks (one diarization and one transcription request).
 
 ```http
-POST /v1/audio/jobs/{job_id}/audio
+POST /noscribe/jobs/{job_id}/audio
 X-noScribe-Job-Token: <job_token>
 Content-Type: audio/flac
 Content-Length: 12345678
@@ -265,17 +271,11 @@ previous result.
 
 A CPU retry starts the same task again with a `task_started` event containing
 `retry: true`. Clients must discard the earlier segments of that task before
-consuming its replacement output. Uploading or running jobs enter `cancelling`
-on cancellation; their execution slot remains occupied until cleanup finishes.
+consuming its replacement output. Cancel with `DELETE /noscribe/jobs/{job_id}`
+and the same job token. Uploading or running jobs enter `cancelling` and keep
+their execution slot until cleanup finishes.
 
-For simple integrations, the server also exposes the OpenAI-shaped paths
-`POST /v1/audio/transcriptions` and `POST /v1/audio/diarizations`. They accept
-one raw FLAC or Ogg Opus request body and query parameters such as `model` and
-`language`, and return the same NDJSON event stream. These convenience routes
-do not queue: they return HTTP 429 with `Retry-After` when the execution slot is
-occupied. They deliberately do not claim full OpenAI multipart compatibility;
-clients needing reliable waiting and combined processing should use the job
-protocol.
+`POST /v1/audio/transcriptions` is reserved for a future OpenAI-compatible API.
 
 At most 50 reservations wait by default. A ready client has 30 seconds to
 begin its upload. Queued reservations must keep polling and expire when
@@ -307,7 +307,15 @@ omitted.
 `deploy/nginx/noscribe.conf.example` shows the relevant transport settings.
 Its `auth_request` target is intentionally a placeholder for the institution's
 identity/API-key gateway. Authentication, revocation, rate limits, and audit
-policy belong there, not in noScribe.
+policy belong there, not in noScribe. Preserve the `/noscribe` prefix when
+proxying requests to the worker.
+
+Set the desktop profile URL to the native service base, for example
+`https://api.institut.example/noscribe`. For a desktop client on the worker
+host, use `http://127.0.0.1:8766/noscribe`. To migrate an existing profile,
+append `/noscribe` to the old host URL, or replace a trailing `/v1` with
+`/noscribe`. Then use **Test connection** in the desktop server manager.
+See the [desktop profile guide](../plugins/README.md#remote-backend-profiles).
 
 The proxy and worker limits should match. Nginx rejects bodies over 1 GiB and
 passes request and response streams without disk buffering. Its temporary body

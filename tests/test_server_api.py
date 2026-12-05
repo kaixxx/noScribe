@@ -47,27 +47,34 @@ def _client(tmp_path, **config_values):
     return TestClient(create_app(config, processor, scheduler=scheduler)), processor
 
 
-def _reserve(client, payload=b"fLaC-audio", filename="interview.flac"):
-    response = client.post("/v1/audio/jobs", json={
-        "tasks": [{"type": "transcription", "model": "precise"}],
+def _reserve(client, payload=b"fLaC-audio", filename="interview.flac", *, tasks=None):
+    if tasks is None:
+        tasks = [{"type": "transcription", "model": "precise"}]
+    response = client.post("/noscribe/jobs", json={
+        "tasks": tasks,
         "audio": {"filename": filename, "size": len(payload)},
     })
     assert response.status_code == 202
     return response.json(), payload
 
 
-def test_api_reserves_before_upload_and_streams_without_retaining_audio(tmp_path):
+@pytest.mark.parametrize("combined", [False, True])
+def test_api_reserves_before_upload_and_streams_without_retaining_audio(tmp_path, combined):
     client, processor = _client(tmp_path)
-    job, payload = _reserve(client)
+    tasks = [{"type": "transcription", "model": "precise", "options": {"language": "de"}}]
+    if combined:
+        tasks.insert(0, {"type": "diarization", "model": "speakers", "options": {}})
+    job, payload = _reserve(client, tasks=tasks)
 
     status_response = client.get(
-        f"/v1/audio/jobs/{job['job_id']}",
+        f"/noscribe/jobs/{job['job_id']}",
         headers={"X-noScribe-Job-Token": job["job_token"]},
     )
     assert status_response.json()["state"] == "ready_for_upload"
+    assert status_response.json()["tasks"] == tasks
 
     response = client.post(
-        f"/v1/audio/jobs/{job['job_id']}/audio",
+        f"/noscribe/jobs/{job['job_id']}/audio",
         content=payload,
         headers={
             "Content-Type": "audio/flac",
@@ -76,17 +83,20 @@ def test_api_reserves_before_upload_and_streams_without_retaining_audio(tmp_path
     )
 
     assert response.status_code == 200
+    assert response.headers["Content-Type"] == "application/x-ndjson"
     events = [json.loads(line) for line in response.text.splitlines()]
     assert events[-1] == {"type": "result", "ok": True}
-    assert processor.calls[0][1] == payload
+    [(processed_job, processed_audio)] = processor.calls
+    assert [task.operation for task in processed_job.tasks] == [task["type"] for task in tasks]
+    assert processed_audio == payload
     assert list(tmp_path.iterdir()) == []
 
 
-def test_api_accepts_opus_for_queued_workflows_and_direct_requests(tmp_path):
+def test_api_accepts_opus_for_queued_workflows(tmp_path):
     client, processor = _client(tmp_path)
-    assert "opus_upload" in client.get("/v1/models").json()["features"]
+    assert "opus_upload" in client.get("/noscribe/models").json()["features"]
     job, payload = _reserve(client, b"OggS-audio", "interview.opus")
-    url = f"/v1/audio/jobs/{job['job_id']}/audio"
+    url = f"/noscribe/jobs/{job['job_id']}/audio"
     headers = {"X-noScribe-Job-Token": job["job_token"]}
     mismatch = client.post(url, content=payload, headers={**headers, "Content-Type": "audio/flac"})
     assert mismatch.status_code == 415
@@ -94,13 +104,8 @@ def test_api_accepts_opus_for_queued_workflows_and_direct_requests(tmp_path):
     assert response.status_code == 200
     assert json.loads(response.text.splitlines()[-1]) == {"type": "result", "ok": True}
 
-    direct = client.post(
-        "/v1/audio/transcriptions", params={"model": "precise"}, content=payload,
-        headers={"Content-Type": "audio/ogg"},
-    )
-    assert direct.status_code == 200
-    assert [Path(job.audio_filename).suffix for job, _ in processor.calls] == [".opus", ".opus"]
-    assert all(received == payload for _, received in processor.calls)
+    assert Path(processor.calls[0][0].audio_filename).suffix == ".opus"
+    assert processor.calls[0][1] == payload
     assert list(tmp_path.iterdir()) == []
 
 
@@ -120,7 +125,7 @@ def test_api_reports_failure_metadata_without_worker_messages(tmp_path, monkeypa
     monkeypatch.setattr(processor, "process", fail)
     job, payload = _reserve(client)
     response = client.post(
-        f"/v1/audio/jobs/{job['job_id']}/audio",
+        f"/noscribe/jobs/{job['job_id']}/audio",
         content=payload,
         headers={
             "Content-Type": "audio/flac",
@@ -145,7 +150,7 @@ def test_api_does_not_accept_upload_until_job_reaches_front(tmp_path):
     second, payload = _reserve(client, b"fLaC-second")
 
     response = client.post(
-        f"/v1/audio/jobs/{second['job_id']}/audio",
+        f"/noscribe/jobs/{second['job_id']}/audio",
         content=payload,
         headers={
             "Content-Type": "audio/flac",
@@ -160,7 +165,7 @@ def test_api_does_not_accept_upload_until_job_reaches_front(tmp_path):
 
 def test_api_enforces_size_before_and_during_upload(tmp_path):
     client, _processor = _client(tmp_path, max_upload_bytes=10)
-    too_large = client.post("/v1/audio/jobs", json={
+    too_large = client.post("/noscribe/jobs", json={
         "tasks": [{"type": "transcription", "model": "precise"}],
         "audio": {"filename": "large.flac", "size": 11},
     })
@@ -168,7 +173,7 @@ def test_api_enforces_size_before_and_during_upload(tmp_path):
 
     job, _ = _reserve(client, b"12345")
     mismatch = client.post(
-        f"/v1/audio/jobs/{job['job_id']}/audio",
+        f"/noscribe/jobs/{job['job_id']}/audio",
         content=b"123456",
         headers={
             "Content-Type": "audio/flac",
@@ -184,7 +189,7 @@ def test_api_hides_jobs_without_the_capability_token(tmp_path):
     job, _ = _reserve(client)
 
     response = client.get(
-        f"/v1/audio/jobs/{job['job_id']}",
+        f"/noscribe/jobs/{job['job_id']}",
         headers={"X-noScribe-Job-Token": "wrong"},
     )
 
@@ -196,7 +201,7 @@ def test_queue_limit_returns_429(tmp_path):
     _reserve(client, b"one")
     _reserve(client, b"two")
 
-    response = client.post("/v1/audio/jobs", json={
+    response = client.post("/noscribe/jobs", json={
         "tasks": [{"type": "transcription", "model": "precise"}],
         "audio": {"filename": "three.flac", "size": 5},
     })
@@ -205,7 +210,7 @@ def test_queue_limit_returns_429(tmp_path):
 
 def test_reservation_limits_json_size_and_task_count(tmp_path):
     client, _processor = _client(tmp_path)
-    too_many_tasks = client.post("/v1/audio/jobs", json={
+    too_many_tasks = client.post("/noscribe/jobs", json={
         "tasks": [
             {"type": "transcription", "model": "precise"},
             {"type": "diarization", "model": "speakers"},
@@ -215,7 +220,7 @@ def test_reservation_limits_json_size_and_task_count(tmp_path):
     })
     assert too_many_tasks.status_code == 422
 
-    duplicate_tasks = client.post("/v1/audio/jobs", json={
+    duplicate_tasks = client.post("/noscribe/jobs", json={
         "tasks": [
             {"type": "transcription", "model": "precise"},
             {"type": "transcription", "model": "precise"},
@@ -233,7 +238,7 @@ def test_reservation_limits_json_size_and_task_count(tmp_path):
         "audio": {"filename": "interview.flac", "size": 5},
     })
     too_large = client.post(
-        "/v1/audio/jobs",
+        "/noscribe/jobs",
         content=oversized,
         headers={"Content-Type": "application/json"},
     )
@@ -250,7 +255,7 @@ def test_tempfile_creation_failure_releases_processing_slot(tmp_path, monkeypatc
 
     monkeypatch.setattr(server_api.tempfile, "mkstemp", fail_mkstemp)
     response = client.post(
-        f"/v1/audio/jobs/{first['job_id']}/audio",
+        f"/noscribe/jobs/{first['job_id']}/audio",
         content=first_payload,
         headers={
             "Content-Type": "audio/flac",
@@ -260,43 +265,53 @@ def test_tempfile_creation_failure_releases_processing_slot(tmp_path, monkeypatc
     assert response.status_code == 507
 
     second_status = client.get(
-        f"/v1/audio/jobs/{second['job_id']}",
+        f"/noscribe/jobs/{second['job_id']}",
         headers={"X-noScribe-Job-Token": second["job_token"]},
     )
     assert second_status.json()["state"] == "ready_for_upload"
 
 
-def test_direct_transcription_endpoint_runs_only_when_slot_is_free(tmp_path):
+def test_native_route_registration_and_model_discovery(tmp_path):
     client, processor = _client(tmp_path)
-    payload = b"fLaC-direct"
+    assert {
+        (method, route.path)
+        for route in client.app.routes
+        for method in route.methods
+        if route.path.startswith(("/noscribe", "/v1")) or route.path == "/health"
+    } == {
+        ("GET", "/noscribe/health"),
+        ("GET", "/noscribe/models"),
+        ("POST", "/noscribe/jobs"),
+        ("GET", "/noscribe/jobs/{job_id}"),
+        ("POST", "/noscribe/jobs/{job_id}/audio"),
+        ("DELETE", "/noscribe/jobs/{job_id}"),
+    }
+    assert client.get("/noscribe/health").json() == {"ok": True, "active_job": False}
+    models = client.get("/noscribe/models").json()
+    assert models["protocol_version"] == 2
+    assert set(models["features"]) == {"queued_workflows", "opus_upload"}
+    assert models["data"] == processor.list_models()
 
-    response = client.post(
-        "/v1/audio/transcriptions",
-        params={"model": "precise", "language": "de"},
-        content=payload,
-        headers={"Content-Type": "audio/flac"},
+
+def test_api_cancels_reserved_job_and_promotes_next_job(tmp_path):
+    client, processor = _client(tmp_path)
+    first, _ = _reserve(client, b"first")
+    second, _ = _reserve(client, b"second")
+    first_url = f"/noscribe/jobs/{first['job_id']}"
+
+    assert client.delete(
+        first_url, headers={"X-noScribe-Job-Token": second["job_token"]}
+    ).status_code == 404
+    response = client.delete(
+        first_url, headers={"X-noScribe-Job-Token": first["job_token"]}
     )
-
     assert response.status_code == 200
-    assert response.headers["X-noScribe-Job-ID"].startswith("job-")
-    assert response.headers["X-noScribe-Job-Token"]
-    assert processor.calls[0][0].tasks[0].operation == "transcription"
-    assert processor.calls[0][0].tasks[0].options["language"] == "de"
-
-
-def test_direct_endpoint_rejects_upload_instead_of_queueing_it(tmp_path):
-    client, _processor = _client(tmp_path)
-    _reserve(client, b"active")
-
-    response = client.post(
-        "/v1/audio/transcriptions",
-        params={"model": "precise"},
-        content=b"fLaC-direct",
-        headers={"Content-Type": "audio/flac"},
-    )
-
-    assert response.status_code == 429
-    assert response.headers["Retry-After"] == "5"
+    assert response.json()["state"] == "cancelled"
+    assert client.get(
+        f"/noscribe/jobs/{second['job_id']}",
+        headers={"X-noScribe-Job-Token": second["job_token"]},
+    ).json()["state"] == "ready_for_upload"
+    assert processor.calls == []
 
 
 @pytest.mark.parametrize('timeout', [False, True])

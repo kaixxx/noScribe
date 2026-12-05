@@ -1420,7 +1420,10 @@ class App(ctk.CTk):
         for error in self.remote_backend_registration_errors:
             print(_remote_backend_error_details(error), file=sys.stderr)
             self.logn(
-                t('err_remote_backend_connection', name=error.profile.name),
+                t(
+                    error.user_message_id or 'err_remote_backend_connection',
+                    name=error.profile.name,
+                ),
                 'error',
                 where='screen',
             )
@@ -1521,7 +1524,7 @@ class App(ctk.CTk):
                         print(_remote_backend_error_details(error), file=sys.stderr)
                         self.logn(
                             t(
-                                'err_remote_backend_connection',
+                                error.user_message_id or 'err_remote_backend_connection',
                                 name=error.profile.name,
                             ),
                             'error',

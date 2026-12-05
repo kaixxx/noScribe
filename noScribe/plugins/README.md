@@ -128,7 +128,7 @@ name: IfS-Server
 driver: noscribe-http-v1
 enabled: true
 compression: false
-url: https://noscribe.example.org
+url: https://api.institut.example/noscribe
 api_key: secret
 ```
 
@@ -140,11 +140,20 @@ the private RFC 1918 ranges. Hostnames, public addresses, and other reserved
 address ranges still require HTTPS. API keys are currently stored as plain
 text, so profile files must be protected like other credentials.
 
+The URL points to the native service base. For a worker running on the same
+machine, use `http://127.0.0.1:8766/noscribe`. The desktop app adds `/models`
+and `/jobs` to that base. To migrate an existing profile, append `/noscribe`
+to its old host URL, for example
+`https://api.institut.example` becomes `https://api.institut.example/noscribe`.
+If the URL already ends in `/v1`, replace that suffix with `/noscribe`.
+Edit the URL in the server manager or in the profile's YAML file, then use
+**Test connection**. Keep the existing profile ID, driver, and API key.
+
 The desktop GUI exposes these files through **Add or manage server...** at the
 end of the model menu. It can create, edit, enable, test, and delete profiles.
 The **Speed up audio uploads** checkbox stores `compression: true` in the profile and
 selects mono Opus at 48 kbit/s when the server advertises `opus_upload`.
-The default is FLAC. Older servers continue to receive FLAC.
+FLAC is the default and is used when the server omits `opus_upload`.
 Changes are synchronized with the backend registry immediately; profile
 changes are blocked while an inference backend is active.
 
@@ -191,19 +200,20 @@ Whisper and Nemotron use `builtin`, so they share the
 same PyInstaller runtime and dependencies. The execution type is packaging
 metadata; all plugins are exposed through the same registry interface.
 
-## noScribe HTTP protocol version 1
+## noScribe HTTP protocol version 2
 
 The bundled remote driver authenticates every request with
-`Authorization: Bearer <API_KEY>`. On startup it requests `GET /v1/models`.
+`Authorization: Bearer <API_KEY>`. On startup it requests `GET /noscribe/models`.
 The response identifies the protocol and advertises model capabilities:
 
 ```json
 {
-  "protocol_version": 1,
+  "protocol_version": 2,
   "server_version": "0.1.0",
+  "features": ["queued_workflows", "opus_upload"],
   "data": [
     {
-      "id": "precise",
+      "id": "local-whisper/precise",
       "name": "precise",
       "engine": "faster-whisper",
       "capabilities": ["transcription"]
@@ -212,29 +222,26 @@ The response identifies the protocol and advertises model capabilities:
 }
 ```
 
-Servers that advertise the `queued_workflows` feature use a two-phase job
-protocol. `POST /v1/audio/jobs` reserves an atomic list of transcription and/or
-diarization tasks without uploading audio. The client polls the returned job
-with its short-lived capability token. Only after the state changes to
-`ready_for_upload` does it send the raw FLAC or Ogg Opus body to the job's `/audio`
-endpoint. One workflow therefore uploads its recording exactly once.
+The driver checks for protocol version 2 and `queued_workflows` during model
+discovery. `POST /noscribe/jobs` reserves one transcription task, one diarization
+task, or both. The client polls `GET /noscribe/jobs/{job_id}` with the
+`X-noScribe-Job-Token` header. Once the job reaches `ready_for_upload`, the
+client sends the raw FLAC or Ogg Opus body to
+`POST /noscribe/jobs/{job_id}/audio` with the same token. A combined workflow
+uploads its recording once.
 
 The response is an `application/x-ndjson` stream. Worker events include a
 `task_index` and `operation`; every task ends with `task_result`, and the whole
 workflow ends with one `result` event. The remote driver forwards transcription
 segments and completed diarization results through typed callbacks as they
 arrive, so the desktop can use the same live display path as local workers.
-Closing the response and sending
-`DELETE /v1/audio/jobs/{job_id}` cancels a job. Servers without the feature
-continue to use the legacy multipart `/v1/audio/transcriptions` and
-`/v1/audio/diarizations` endpoints.
+Send `DELETE /noscribe/jobs/{job_id}` with the job token to cancel.
 
-Before any remote request, the desktop pipeline extracts and converts the
-selected recording range to lossless 16 kHz mono FLAC. The driver refuses other
-file extensions, preventing the existing WAV working file or an original
-video from being uploaded accidentally. The desktop uses Nemotron on the
-selected server when offered. Otherwise, it runs the bundled Nemotron locally.
-Pyannote requires explicit selection and availability.
+Before upload, the desktop pipeline extracts the selected recording range
+and converts it to 16 kHz mono FLAC or to mono Ogg Opus when enabled and
+supported. The desktop uses Nemotron on the selected server when offered.
+Otherwise, it runs the bundled Nemotron locally. Pyannote requires explicit
+selection and availability.
 
 ### Development dummy server
 

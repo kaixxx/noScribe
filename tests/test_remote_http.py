@@ -22,107 +22,6 @@ from noScribe.plugins.remote_http.plugin import _CancelableUpload, _iter_lines
 from noScribe.plugins.remote_profiles import RemoteBackendProfile
 
 
-@contextmanager
-def _remote_server():
-    received = []
-
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def do_GET(self):
-            received.append(("GET", self.path, self.headers, b""))
-            if self.path != "/v1/models":
-                self.send_error(404)
-                return
-            self._send_json({
-                "protocol_version": NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
-                "server_version": "0.1-test",
-                "data": [
-                    {
-                        "id": "precise",
-                        "name": "precise",
-                        "engine": "faster-whisper",
-                        "capabilities": ["transcription"],
-                    },
-                    {
-                        "id": "speakers",
-                        "name": "Pyannote",
-                        "engine": "pyannote",
-                        "capabilities": ["diarization"],
-                    },
-                    {"id": "llm", "name": "Local LLM"},
-                ],
-            })
-
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(length)
-            received.append(("POST", self.path, self.headers, body))
-            if self.path == "/v1/audio/transcriptions":
-                events = [
-                    {"type": "progress", "pct": 25, "detail": "upload"},
-                    {
-                        "type": "segment",
-                        "segment": {"start": 0.5, "end": 1.5, "text": "Hello"},
-                    },
-                    {
-                        "type": "result",
-                        "ok": True,
-                        "info": {"duration": 2.0, "language": "en"},
-                    },
-                ]
-            elif self.path == "/v1/audio/diarizations":
-                events = [
-                    {"type": "progress", "step": "diarization", "pct": 50},
-                    {
-                        "type": "result",
-                        "ok": True,
-                        "segments": [
-                            {"speaker": "SPEAKER_00", "start": 0.5, "end": 1.75}
-                        ],
-                    },
-                ]
-            else:
-                self.send_error(404)
-                return
-            payload = b"".join(
-                json.dumps(event).encode("utf-8") + b"\n" for event in events
-            )
-            self.send_response(200)
-            self.send_header("Content-Type", "application/x-ndjson")
-            self.send_header("Content-Length", str(len(payload)))
-            self.send_header("X-noScribe-Job-ID", "job-123")
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def do_DELETE(self):
-            received.append(("DELETE", self.path, self.headers, b""))
-            self.send_response(204)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-
-        def _send_json(self, value):
-            payload = json.dumps(value).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def log_message(self, _format, *_args):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}", received
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=2)
-
-
 def _profile(url, **overrides):
     values = {
         "id": "ifs-server",
@@ -138,9 +37,10 @@ def _profile(url, **overrides):
 
 @contextmanager
 def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
-                     evidence=((0.9,),), failure=None, opus=False):
+                     evidence=((0.9,),), failure=None, opus=False, queued=True):
     received = []
-    features = ["queued_workflows"]
+    operations = []
+    features = ["queued_workflows"] if queued else []
     if opus:
         features.append(OPUS_UPLOAD_FEATURE)
 
@@ -149,7 +49,7 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
 
         def do_GET(self):
             received.append(("GET", self.path, self.headers, b""))
-            if self.path == "/v1/models":
+            if self.path == "/noscribe/models":
                 self._json(200, {
                     "protocol_version": api_version,
                     "server_version": "workflow-test",
@@ -167,9 +67,10 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                             "engine": "pyannote",
                             "capabilities": ["diarization"],
                         },
+                        {"id": "llm", "name": "Local LLM"},
                     ],
                 })
-            elif self.path == "/v1/audio/jobs/job-1":
+            elif self.path == "/noscribe/jobs/job-1":
                 self._json(200, {
                     "job_id": "job-1",
                     "state": "ready_for_upload",
@@ -182,7 +83,8 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
             length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(length)
             received.append(("POST", self.path, self.headers, body))
-            if self.path == "/v1/audio/jobs":
+            if self.path == "/noscribe/jobs":
+                operations[:] = [task["type"] for task in json.loads(body)["tasks"]]
                 self._json(202, {
                     "job_id": "job-1",
                     "job_token": "job-secret",
@@ -190,10 +92,12 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                     "position": 1,
                 })
                 return
-            if self.path != "/v1/audio/jobs/job-1/audio":
+            if self.path != "/noscribe/jobs/job-1/audio":
                 self.send_error(404)
                 return
             events = [
+                {"type": "progress", "operation": "diarization", "step": "diarization", "pct": 50},
+                {"type": "progress", "operation": "transcription", "pct": 25, "detail": "inference"},
                 {
                     "type": "task_result",
                     "task_index": 0,
@@ -222,12 +126,19 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
             if failure is not None:
                 events = [{"type": "result", "ok": False, **failure}]
             if retry:
-                events[1:1] = [
+                events[3:3] = [
                     {"type": "segment", "task_index": 1, "operation": "transcription",
                      "segment": {"start": 0, "end": 1, "text": "GPU partial"}},
                     {"type": "task_started", "task_index": 1,
                      "operation": "transcription", "retry": True},
                 ]
+            events = [
+                event for event in events
+                if "operation" not in event or event["operation"] in operations
+            ]
+            for event in events:
+                if "operation" in event:
+                    event["task_index"] = operations.index(event["operation"])
             payload = b"".join(
                 json.dumps(event).encode("utf-8") + b"\n" for event in events
             )
@@ -259,7 +170,7 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}", received
+        yield f"http://127.0.0.1:{server.server_port}/noscribe", received
     finally:
         server.shutdown()
         server.server_close()
@@ -270,14 +181,14 @@ def test_remote_http_plugin_loads_models_and_streams_transcription(tmp_path):
     audio_path = tmp_path / "audio.flac"
     audio_path.write_bytes(b"fLaC-test-audio")
 
-    with _remote_server() as (url, received):
+    with _workflow_server() as (url, received):
         plugin = RemoteHttpPlugin(_profile(url))
         segments = []
         progress = []
         info = plugin.transcribe(
             TranscriptionRequest(
                 str(audio_path),
-                ModelRef("ifs-server", "precise"),
+                ModelRef("ifs-server", "local-whisper/precise"),
                 language="en",
             ),
             on_segment=segments.append,
@@ -287,42 +198,59 @@ def test_remote_http_plugin_loads_models_and_streams_transcription(tmp_path):
 
     assert plugin.manifest.name == "IfS-Server"
     assert [str(model.ref) for model in plugin.list_models()] == [
-        "ifs-server:precise",
-        "ifs-server:speakers",
+        "ifs-server:local-whisper/precise",
+        "ifs-server:local-pyannote/default",
     ]
     assert segments[0].text == "Hello"
-    assert progress == [(25.0, "upload")]
+    assert progress == [(25.0, "inference")]
     assert info.language == "en"
     assert all(
         request[2].get("Authorization") == "Bearer test-key"
         for request in received
     )
-    post_body = next(item[3] for item in received if item[0] == "POST")
-    assert b'name="model"' in post_body
-    assert b"precise" in post_body
-    assert b'name="file"; filename="audio.flac"' in post_body
+    assert [(method, path) for method, path, _, _ in received] == [
+        ("GET", "/noscribe/models"),
+        ("POST", "/noscribe/jobs"),
+        ("GET", "/noscribe/jobs/job-1"),
+        ("POST", "/noscribe/jobs/job-1/audio"),
+    ]
+    assert json.loads(received[1][3]) == {
+        "tasks": [{
+            "type": "transcription",
+            "model": "local-whisper/precise",
+            "options": {"multilingual": False, "include_disfluencies": True, "language": "en"},
+        }],
+        "audio": {"filename": "audio.flac", "size": audio_path.stat().st_size},
+    }
+    assert received[2][2]["X-noScribe-Job-Token"] == "job-secret"
+    assert received[3][3] == audio_path.read_bytes()
 
 
 def test_remote_http_plugin_maps_diarization_seconds_to_milliseconds(tmp_path):
     audio_path = tmp_path / "audio.flac"
     audio_path.write_bytes(b"fLaC-test-audio")
 
-    with _remote_server() as (url, _received):
+    with _workflow_server() as (url, received):
         plugin = RemoteHttpPlugin(_profile(url))
         progress = []
         segments = plugin.diarize(
             DiarizationRequest(
                 str(audio_path),
-                ModelRef("ifs-server", "speakers"),
+                ModelRef("ifs-server", "local-pyannote/default"),
                 num_speakers=2,
             ),
             on_progress=lambda step, percent: progress.append((step, percent)),
         )
         plugin.close()
 
+    assert json.loads(received[1][3])["tasks"] == [{
+        "type": "diarization",
+        "model": "local-pyannote/default",
+        "options": {"num_speakers": 2},
+    }]
     assert progress == [("diarization", 50)]
-    assert segments[0].start_ms == 500
-    assert segments[0].end_ms == 1750
+    assert segments[0].start_ms == 0
+    assert segments[0].end_ms == 1000
     assert segments[0].label == "SPEAKER_00"
 
 
@@ -330,13 +258,13 @@ def test_remote_http_plugin_refuses_uncompressed_transport_file(tmp_path):
     audio_path = tmp_path / "audio.wav"
     audio_path.write_bytes(b"not-uploaded")
 
-    with _remote_server() as (url, received):
+    with _workflow_server() as (url, received):
         plugin = RemoteHttpPlugin(_profile(url))
         try:
             plugin.transcribe(
                 TranscriptionRequest(
                     str(audio_path),
-                    ModelRef("ifs-server", "precise"),
+                    ModelRef("ifs-server", "local-whisper/precise"),
                 ),
                 on_segment=lambda _segment: None,
             )
@@ -366,7 +294,7 @@ def test_cancelable_upload_stops_before_reading_more_audio():
 
 def test_remote_connection_error_has_short_gui_message():
     try:
-        RemoteHttpPlugin(_profile("http://127.0.0.1:1"))
+        RemoteHttpPlugin(_profile("http://127.0.0.1:1/noscribe"))
     except InferenceWorkerError as error:
         assert error.user_message_id == "err_remote_backend_connection"
         assert error.user_message_params == {"name": "IfS-Server"}
@@ -377,6 +305,7 @@ def test_remote_connection_error_has_short_gui_message():
 
 def test_remote_model_catalog_can_be_refreshed_without_recreating_plugin():
     class Response:
+        status_code = 200
         ok = True
         text = ""
 
@@ -407,7 +336,7 @@ def test_remote_model_catalog_can_be_refreshed_without_recreating_plugin():
             pass
 
     plugin = RemoteHttpPlugin(
-        _profile("https://example.invalid"), session=Session()
+        _profile("https://example.invalid/noscribe"), session=Session()
     )
     assert [model.ref.model_id for model in plugin.list_models()] == ["old-model"]
 
@@ -459,7 +388,7 @@ def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(
 
     reservations = [
         item for item in received
-        if item[0] == "POST" and item[1] == "/v1/audio/jobs"
+        if item[0] == "POST" and item[1] == "/noscribe/jobs"
     ]
     uploads = [
         item for item in received
@@ -572,11 +501,47 @@ def test_remote_retry_does_not_duplicate_segments_for_consumers_without_reset(tm
     assert [segment.text for segment in segments] == ['Hello']
 
 
-def test_remote_rejects_servers_without_retry_reset_protocol():
-    with _workflow_server(api_version=1) as (url, received):
-        with pytest.raises(InferenceWorkerError, match='protocol 1'):
-            RemoteHttpPlugin(_profile(url))
-    assert not any(item[0] == 'POST' for item in received)
+@pytest.mark.parametrize(
+    ("server_options", "message"),
+    [
+        ({"api_version": 1}, "protocol 1"),
+        ({"api_version": None}, "protocol None"),
+        ({"queued": False}, "queued_workflows"),
+    ],
+)
+def test_remote_rejects_incompatible_servers_during_discovery(server_options, message):
+    with _workflow_server(**server_options) as (url, received):
+        profile = _profile(url)
+        with pytest.raises(InferenceWorkerError, match=message) as caught:
+            RemoteHttpPlugin(profile)
+        assert caught.value.user_message_id == "err_remote_backend_protocol"
+
+        registry = BackendRegistry()
+        errors = register_remote_profiles(registry, (profile,))
+        assert not registry.list_plugins()
+        assert errors[0].user_message_id == "err_remote_backend_protocol"
+    assert {(item[0], item[1]) for item in received} == {("GET", "/noscribe/models")}
+
+
+def test_remote_cancels_queued_job_with_token_before_upload(tmp_path):
+    audio = tmp_path / "audio.flac"
+    audio.write_bytes(b"fLaC-test")
+    with _workflow_server() as (url, received):
+        plugin = RemoteHttpPlugin(_profile(url))
+        request = TranscriptionRequest(str(audio), ModelRef("ifs-server", "local-whisper/precise"))
+        try:
+            with pytest.raises(InferenceCancelled):
+                plugin.transcribe(request, on_segment=lambda _: None, is_cancelled=lambda: True)
+        finally:
+            plugin.close()
+
+    assert [(method, path) for method, path, _, _ in received] == [
+        ("GET", "/noscribe/models"),
+        ("POST", "/noscribe/jobs"),
+        ("DELETE", "/noscribe/jobs/job-1"),
+    ]
+    assert received[-1][2]["X-noScribe-Job-Token"] == "job-secret"
+    assert received[-1][2]["Authorization"] == "Bearer test-key"
 
 
 def test_lines_arrive_as_soon_as_they_are_complete():

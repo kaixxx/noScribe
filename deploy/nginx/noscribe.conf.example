@@ -9,7 +9,7 @@ location = /_noscribe_auth {
     proxy_set_header Authorization $http_authorization;
 }
 
-location /v1/audio/ {
+location /noscribe/jobs {
     auth_request /_noscribe_auth;
 
     client_max_body_size 1g;
@@ -23,15 +23,16 @@ location /v1/audio/ {
     proxy_cache off;
     proxy_http_version 1.1;
 
+    # Omit the URI from proxy_pass to preserve the /noscribe prefix.
     proxy_pass http://127.0.0.1:8766;
 }
 
-location = /v1/models {
+location = /noscribe/models {
     auth_request /_noscribe_auth;
     proxy_pass http://127.0.0.1:8766;
 }
 
-location = /health {
+location = /noscribe/health {
     proxy_pass http://127.0.0.1:8766;
 }
 

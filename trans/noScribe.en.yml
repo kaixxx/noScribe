@@ -159,6 +159,7 @@ en:
   err_invalid_time_string: 'This is not a valid time: "%{time}"'
   err_options: 'Error in options'
   err_remote_backend_connection: "Could not connect remote backend '%{name}'."
+  err_remote_backend_protocol: "Check the profile URL and version of server '%{name}'. noScribe requires the native /noscribe URL and HTTP protocol 2 with queued jobs."
   err_remote_backend_job: "Processing failed on remote backend '%{name}'."
   err_remote_backend_refresh: 'Could not update the configured remote backends.'
   err_no_audio_file: 'Error: Please select an audio file.'
