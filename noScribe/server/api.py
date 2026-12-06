@@ -9,8 +9,9 @@ import queue
 import tempfile
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
-from typing import Callable, Mapping, Protocol
+from typing import Callable, Iterator, Mapping, Protocol
 
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -32,6 +33,8 @@ from .jobs import (
     JobTask,
     QueueFull,
 )
+from .openai_audio import InvalidTranscriptionAudio
+from .openai_transcription import install_openai_transcription
 from .storage import prepare_runtime_directory
 
 
@@ -191,6 +194,22 @@ class InferenceService:
     def stream_processing(
         self, snapshot: JobSnapshot, token: str, audio_path: Path
     ) -> StreamingResponse:
+        events = self.processing_events(snapshot, token, audio_path)
+
+        def encode():
+            with closing(events):
+                for event in events:
+                    yield json.dumps(event, ensure_ascii=False) + "\n"
+
+        return StreamingResponse(
+            encode(),
+            media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def processing_events(
+        self, snapshot: JobSnapshot, token: str, audio_path: Path
+    ) -> Iterator[dict]:
         events: queue.Queue[object] = queue.Queue(maxsize=100)
         cancel_event = threading.Event()
         timed_out = threading.Event()
@@ -228,6 +247,9 @@ class InferenceService:
                     error_code = "job_timeout"
                 elif cancel_event.is_set():
                     error_code = "job_cancelled"
+                elif isinstance(error, InvalidTranscriptionAudio):
+                    error_code = "invalid_audio"
+                    diagnostics = {"reason": str(error)}
                 else:
                     error_code = "server_job_failed"
                     diagnostics = _failure_details(error)
@@ -273,7 +295,17 @@ class InferenceService:
         worker = threading.Thread(
             target=run, name=f"noscribe-{snapshot.job_id}", daemon=True
         )
-        worker.start()
+        try:
+            worker.start()
+        except RuntimeError:
+            with self._lock:
+                self._cancel_events.pop(snapshot.job_id, None)
+                self.scheduler.cancel(snapshot.job_id, token)
+                try:
+                    audio_path.unlink(missing_ok=True)
+                finally:
+                    self.scheduler.finish_cancel(snapshot.job_id, token)
+            raise
 
         def generate():
             completed_stream = False
@@ -289,7 +321,7 @@ class InferenceService:
                     if event is _END:
                         completed_stream = True
                         return
-                    yield json.dumps(event, ensure_ascii=False) + "\n"
+                    yield event
             finally:
                 if not completed_stream and not finished.is_set():
                     try:
@@ -297,11 +329,7 @@ class InferenceService:
                     except JobNotFound:
                         pass
 
-        return StreamingResponse(
-            generate(),
-            media_type="application/x-ndjson",
-            headers={"Cache-Control": "no-store"},
-        )
+        return generate()
 
     def cancel(self, job_id: str, token: str) -> JobSnapshot:
         with self._lock:
@@ -437,6 +465,7 @@ def create_app(
         )
         return service.stream_processing(snapshot, x_noscribe_job_token, path)
 
+    install_openai_transcription(app, service)
     return app
 
 

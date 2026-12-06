@@ -6,11 +6,12 @@ jobs and machines where installing Python, PyTorch and the models by hand is
 not wanted. For desktop use, the regular installers from
 [noscribe.de](https://noscribe.de) are the more comfortable choice.
 
-The standalone API server dependencies (`fastapi` and `uvicorn`) are excluded
+The standalone API server dependencies (`fastapi`, `python-multipart` and `uvicorn`) are excluded
 from the default CLI build, as is PyInstaller. The same Dockerfile has a
 dedicated `server` target. The native API uses `/noscribe`. Check the
 loopback worker at `http://127.0.0.1:8766/noscribe/health` and set the
-desktop profile to the HTTPS proxy URL ending in `/noscribe`.
+desktop profile to the HTTPS proxy URL ending in `/noscribe`. OpenAI-compatible
+transcription clients use the proxy URL ending in `/v1`.
 See the [server image guide](../noScribe/server/README.md#docker-on-linux)
 for its build, configuration and deployment.
 

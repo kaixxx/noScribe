@@ -3,12 +3,51 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import tempfile
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
+
+
+OPENAI_RESPONSE_FORMATS = frozenset({"json", "text", "srt", "vtt"})
+
+
+def transcription_language(value: str) -> str | None:
+    if not isinstance(value, str) or not re.fullmatch(r"auto|[a-z]{2}", value, re.ASCII | re.IGNORECASE):
+        raise ValueError("Language must be 'auto' or a two-letter ISO 639-1 code.")
+    return None if value.casefold() == "auto" else value.lower()
+
+
+@dataclass(frozen=True)
+class OpenAITranscriptionConfig:
+    model: str = "local-whisper/precise"
+    language: str = "auto"
+    include_disfluencies: bool = False
+    response_format: str = "json"
+    max_upload_bytes: int = 25 * 1024 * 1024
+    max_pending_requests: int = 2
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.model, str) or not self.model.strip() or ":" in self.model:
+            raise ValueError("openai_transcription.model must be a server model ID.")
+        transcription_language(self.language)
+        if not isinstance(self.include_disfluencies, bool):
+            raise ValueError("openai_transcription.include_disfluencies must be a boolean.")
+        if not isinstance(self.response_format, str) or self.response_format not in OPENAI_RESPONSE_FORMATS:
+            raise ValueError("openai_transcription.response_format must be json, text, srt or vtt.")
+        for name in ("max_upload_bytes", "max_pending_requests"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"openai_transcription.{name} must be a positive integer.")
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "OpenAITranscriptionConfig":
+        if not isinstance(value, Mapping) or set(value) - {item.name for item in fields(cls)}:
+            raise ValueError("Invalid openai_transcription configuration fields.")
+        return cls(**dict(value))
 
 
 @dataclass(frozen=True)
@@ -27,6 +66,7 @@ class ServerConfig:
     plugin_settings_dir: Path | None = None
     runtime_dir: Path = Path(tempfile.gettempdir()) / "noscribe-server"
     require_tmpfs: bool = False
+    openai_transcription: OpenAITranscriptionConfig = OpenAITranscriptionConfig()
 
     def __post_init__(self) -> None:
         if not isinstance(self.host, str) or not self.host:
@@ -89,7 +129,12 @@ class ServerConfig:
             raise ValueError(
                 f"Unknown server configuration fields: {', '.join(sorted(unknown))}"
             )
-        return cls(**dict(value))
+        options = dict(value)
+        if "openai_transcription" in options:
+            options["openai_transcription"] = OpenAITranscriptionConfig.from_mapping(
+                options["openai_transcription"]
+            )
+        return cls(**options)
 
 
 def load_server_config(path: Path) -> ServerConfig:

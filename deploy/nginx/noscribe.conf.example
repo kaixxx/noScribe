@@ -36,5 +36,20 @@ location = /noscribe/health {
     proxy_pass http://127.0.0.1:8766;
 }
 
+location = /v1/audio/transcriptions {
+    auth_request /_noscribe_auth;
+
+    client_max_body_size 26m;  # Default audio limit is 25 MiB plus multipart headers.
+    client_body_timeout 1h;
+    proxy_read_timeout 24h;
+    proxy_send_timeout 1h;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_http_version 1.1;
+
+    proxy_pass http://127.0.0.1:8766;
+}
+
 # Configure client_body_temp_path to a size-limited directory below /run in
 # the surrounding nginx http block as defense in depth.

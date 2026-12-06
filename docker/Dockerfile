@@ -98,7 +98,7 @@ RUN set -eu; cd /tmp/pip; \
     fi; \
     pip install --index-url "https://download.pytorch.org/whl/${TORCH_VARIANT}" --extra-index-url https://pypi.org/simple -c constraints.txt \
         "torch==${TORCH_VERSION}"; \
-    grep -viE '^[[:space:]]*(pyinstaller|fastapi|uvicorn)([<>=!~[:space:]]|$)' requirements.txt > requirements-docker.txt; \
+    grep -viE '^[[:space:]]*(pyinstaller|fastapi|python-multipart|uvicorn)([<>=!~[:space:]]|$)' requirements.txt > requirements-docker.txt; \
     pip install -r requirements-docker.txt -c constraints.txt; \
     if [ "${USE_LOCK}" = 1 ]; then \
       normalize() { tr -d '\r' | awk -F '==' '!/^#/ && NF == 2 {gsub(/[-_.]+/,"-",$1); print tolower($1) "==" $2}' | LC_ALL=C sort; }; \
@@ -149,7 +149,7 @@ ARG USE_LOCK
 RUN set -eu; \
     [ "$TORCH_VARIANT" = cu128 ] && [ "$USE_LOCK" = 1 ] \
       || { echo "ERROR: the server target requires TORCH_VARIANT=cu128 and USE_LOCK=1" >&2; exit 1; }; \
-    grep -iE '^[[:space:]]*(fastapi|uvicorn)([<>=!~[:space:]]|$)' \
+    grep -iE '^[[:space:]]*(fastapi|python-multipart|uvicorn)([<>=!~[:space:]]|$)' \
         /opt/noscribe/environments/requirements_linux.txt > /tmp/server-requirements.txt; \
     pip install --only-binary=:all: --no-deps \
         -c /opt/noscribe/docker/requirements-cu128.lock \

@@ -91,7 +91,7 @@ Use the noScribe source version and a new build revision for each image you
 intend to retain. The CUDA Python package set is pinned in
 `docker/requirements-cu128.lock`, with the additional HTTP dependencies pinned in
 `docker/requirements-server.lock`. The latter also needs checking when updating
-the CUDA lock or the FastAPI/Uvicorn requirements. For GPU access, the host
+the CUDA lock or the server dependencies. For GPU access, the host
 needs an NVIDIA driver for the RTX 5090 and CUDA 12.8 plus the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 On the RTX 5090, use `local-whisper/precise` for the first GPU smoke test.
@@ -275,11 +275,61 @@ consuming its replacement output. Cancel with `DELETE /noscribe/jobs/{job_id}`
 and the same job token. Uploading or running jobs enter `cancelling` and keep
 their execution slot until cleanup finishes.
 
-`POST /v1/audio/transcriptions` is reserved for a future OpenAI-compatible API.
-
 At most 50 reservations wait by default. A ready client has 30 seconds to
 begin its upload. Queued reservations must keep polling and expire when
 abandoned. Audio is not accepted while a reservation waits.
+
+## OpenAI-compatible transcription
+
+Use `POST /v1/audio/transcriptions` for one transcription. The native desktop
+profile still uses the `/noscribe` base. An OpenAI SDK uses the proxy URL ending
+in `/v1` and the institution's API key.
+
+```bash
+curl -fsS https://api.institut.example/v1/audio/transcriptions \
+  -H "Authorization: Bearer $NOSCRIBE_API_KEY" \
+  -F file=@interview.mp3 \
+  -F model=whisper-1
+```
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://api.institut.example/v1",
+    api_key=os.environ["NOSCRIBE_API_KEY"],
+)
+with open("interview.mp3", "rb") as audio:
+    transcript = client.audio.transcriptions.create(model="whisper-1", file=audio)
+print(transcript.text)
+```
+
+Send a multipart `file` containing WAV, MP3, M4A, FLAC or Ogg Opus audio.
+`whisper-1` selects the configured default model. `precise` selects
+`local-whisper/precise`, and qualified transcription model IDs from
+`/noscribe/models` are also accepted. Raw HTTP requests may omit `model`.
+Pass an optional two-letter language code or `auto` and choose `json`,
+`text`, `srt` or `vtt` via `response_format`. The default JSON response contains
+only `text`. SRT and VTT contain segment timestamps with no speaker labels.
+The endpoint supports one complete response after inference and returns errors
+for unsupported options such as diarization, prompts and streaming.
+
+The `openai_transcription` section in
+[the example configuration](../../noscribe-server.example.yml) sets the
+default model, language, filler-word handling and response format. Set
+`language: auto` to detect the language. Set `response_format: srt` or
+`response_format: vtt` to return timestamps by default. Choose an installed
+transcription model if this server does not offer `local-whisper/precise`.
+
+The endpoint stages the multipart upload in the runtime directory before
+joining the shared job queue. The request remains open while it waits and
+runs. A disconnect cancels its job. By default, at most two requests can hold
+staged files or execute, each with a 25 MiB audio limit capped by the server's
+global upload limit. Queue saturation returns HTTP 429 with `Retry-After`.
+Size the runtime tmpfs for staged requests as well as native uploads and a
+decoded WAV. If increasing the upload limit, update the exact Nginx location's
+body limit to allow multipart overhead.
 
 ## Zero-retention controls
 

@@ -271,7 +271,7 @@ def test_tempfile_creation_failure_releases_processing_slot(tmp_path, monkeypatc
     assert second_status.json()["state"] == "ready_for_upload"
 
 
-def test_native_route_registration_and_model_discovery(tmp_path):
+def test_route_registration_and_native_model_discovery(tmp_path):
     client, processor = _client(tmp_path)
     assert {
         (method, route.path)
@@ -285,6 +285,7 @@ def test_native_route_registration_and_model_discovery(tmp_path):
         ("GET", "/noscribe/jobs/{job_id}"),
         ("POST", "/noscribe/jobs/{job_id}/audio"),
         ("DELETE", "/noscribe/jobs/{job_id}"),
+        ("POST", "/v1/audio/transcriptions"),
     }
     assert client.get("/noscribe/health").json() == {"ok": True, "active_job": False}
     models = client.get("/noscribe/models").json()

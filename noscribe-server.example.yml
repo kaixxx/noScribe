@@ -12,6 +12,14 @@ terminal_job_ttl_seconds: 60
 upload_timeout_seconds: 3600
 job_timeout_seconds: 86400
 
+openai_transcription:
+  model: local-whisper/precise
+  language: auto
+  include_disfluencies: false
+  response_format: json  # json, text, srt or vtt
+  max_upload_bytes: 26214400  # 25 MiB of audio per multipart request
+  max_pending_requests: 2    # Uploading, queued and running requests combined
+
 # Worker settings belong exclusively to each plugin's settings file.
 # Relative to this server configuration; each plugin owns its YAML schema.
 plugin_settings_dir: plugin-settings

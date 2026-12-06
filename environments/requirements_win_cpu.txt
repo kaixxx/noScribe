@@ -8,6 +8,7 @@ customtkinter
 CTkToolTip
 faster-whisper
 fastapi>=0.115,<1
+python-multipart>=0.0.34,<1
 importlib-resources>=5.10; python_version < "3.12"
 Pillow
 pyinstaller==6.14.1 

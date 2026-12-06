@@ -15,6 +15,7 @@ from ..plugins.registry import BackendRegistry
 from ..plugins.protocol import validate_extensions
 from ..worker_errors import WorkerError, WorkerRetryError
 from .jobs import JobSnapshot, JobTask
+from .openai_audio import OPENAI_AUDIO_SUFFIX, decode_transcription_audio
 
 
 class RegistryWorkflowProcessor:
@@ -76,11 +77,17 @@ class RegistryWorkflowProcessor:
     ) -> None:
         wav_path: Path | None = None
         try:
-            self._audio_validator(audio_path, self._max_audio_seconds)
             # Decode the transport once for both workers, using the same PCM
             # format as the local desktop pipeline.
-            wav_path = audio_path.with_suffix(".wav")
-            self._wav_converter(audio_path, wav_path)
+            if audio_path.suffix == OPENAI_AUDIO_SUFFIX:
+                wav_path = audio_path.with_suffix(".wav")
+                decode_transcription_audio(
+                    audio_path, wav_path, self._max_audio_seconds, is_cancelled
+                )
+            else:
+                self._audio_validator(audio_path, self._max_audio_seconds)
+                wav_path = audio_path.with_suffix(".wav")
+                self._wav_converter(audio_path, wav_path)
 
             diarization = None
             for task_index, task in enumerate(job.tasks):
