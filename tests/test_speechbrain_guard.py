@@ -23,21 +23,24 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-# The bundled pipeline is handed over as a plain path: the worker's
-# impres.as_file() over the "pyannote" namespace needs Python 3.12, and CI also
-# runs 3.10.
 LOAD = """
 import sys
+from contextlib import nullcontext
+from importlib.resources import as_file, files
+
 from pyannote.audio import Pipeline
 from noScribe.plugins.local_pyannote.worker import hide_speechbrain
-path = {path!r}
-{call}
+
+guard = hide_speechbrain if sys.argv[1] == "guarded" else nullcontext
+model = files("noScribe.plugins.local_pyannote") / "model"
+with as_file(model) as path, guard():
+    pipeline = Pipeline.from_pretrained(path)
 print("speechbrain left in sys.modules:", "speechbrain" in sys.modules)
 print("embedding:", type(pipeline._embedding).__name__)
 """
 
 
-def _run(tmp_path, call):
+def _run(tmp_path, mode):
     stub = tmp_path / "stub" / "speechbrain"
     stub.mkdir(parents=True)
     (stub / "__init__.py").write_text(
@@ -45,20 +48,18 @@ def _run(tmp_path, call):
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join([str(stub.parent), str(REPO)])
     return subprocess.run(
-        [sys.executable, "-c",
-         LOAD.format(path=str(REPO / "pyannote"), call=call)],
+        [sys.executable, "-c", LOAD, mode],
         cwd=REPO, env=env, capture_output=True, text=True, timeout=300)
 
 
 def test_stale_speechbrain_breaks_unguarded_load(tmp_path):
-    r = _run(tmp_path, "pipeline = Pipeline.from_pretrained(path)")
+    r = _run(tmp_path, "unguarded")
     assert r.returncode != 0
     assert "stale speechbrain" in r.stderr
 
 
 def test_pipeline_loads_with_speechbrain_hidden(tmp_path):
-    r = _run(tmp_path, "with hide_speechbrain():\n"
-                       "    pipeline = Pipeline.from_pretrained(path)")
+    r = _run(tmp_path, "guarded")
     assert r.returncode == 0, r.stderr
     assert "speechbrain left in sys.modules: False" in r.stdout
     assert "embedding: PyannoteAudioPretrainedSpeakerEmbedding" in r.stdout
