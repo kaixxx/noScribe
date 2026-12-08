@@ -4,14 +4,9 @@ Different small and distinct helper functions
 
 import html
 import html.parser
+import importlib.resources as impres
 import re
-import sys
 from pathlib import Path
-
-if sys.version_info >= (3, 12):
-    import importlib.resources as impres
-else:
-    import importlib_resources as impres
 
 import i18n
 

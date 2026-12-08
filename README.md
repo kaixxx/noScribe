@@ -34,6 +34,8 @@ See the corresponding sections on my website: https://noscribe.de
 
 To run noScribe without its window in a Docker container (CPU or CUDA, for servers and batch jobs), see [docker/README.md](docker/README.md).
 
+Running noScribe from a source checkout requires Python 3.12 or newer. On Windows, you can install Python 3.12 with `winget install --exact --id Python.Python.3.12`.
+
 ## About Me
 **Kai Dröge**, PhD in sociology (with a background in computer science), qualitative researcher and teacher, [Lucerne University for Applied Science (Switzerland)](https://www.hslu.ch/de-ch/hochschule-luzern/ueber-uns/personensuche/profile/?pid=823) and [Institute for Social Research, Frankfurt/M. (Germany)](https://www.ifs.uni-frankfurt.de/personendetails/kai-droege.html).
 

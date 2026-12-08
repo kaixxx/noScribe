@@ -20,6 +20,7 @@
 import argparse
 import datetime
 import html
+import importlib.resources as impres
 import json
 import locale
 import logging
@@ -40,11 +41,6 @@ from pathlib import Path
 from subprocess import Popen, run
 from tempfile import TemporaryDirectory
 from threading import Thread, get_ident
-
-if sys.version_info >= (3, 12):
-    import importlib.resources as impres
-else:
-    import importlib_resources as impres
 
 import AdvancedHTMLParser
 import appdirs
