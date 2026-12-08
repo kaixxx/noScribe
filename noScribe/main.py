@@ -35,7 +35,9 @@ import tkinter as tk
 import traceback
 import urllib
 import urllib.parse
+import wave
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from subprocess import Popen, run
@@ -3523,8 +3525,16 @@ class App(ctk.CTk):
                     # the upload file when the entire job runs remotely.
                     vad_threshold = self.worker_settings.vad_threshold
                     sampling_rate = 16000
-                    audio_array = decode_audio(primary_audio_file, sampling_rate=sampling_rate)
-                    duration = audio_array.shape[0] / sampling_rate
+                    try:
+                        # PCM WAV after conversion by PyAV: the header gives its length.
+                        with wave.open(primary_audio_file) as wav:
+                            duration = wav.getnframes() / wav.getframerate()
+                        audio_array = None
+                    except wave.Error:
+                        # A compressed upload (FLAC, Ogg Opus) has no frame count in
+                        # its header: decode it now, once, and hand it to Silero.
+                        audio_array = decode_audio(primary_audio_file, sampling_rate=sampling_rate)
+                        duration = audio_array.shape[0] / sampling_rate
                     try:
                         vad_parameters = VadOptions(min_silence_duration_ms=500,
                                                     threshold=vad_threshold,
@@ -3533,13 +3543,24 @@ class App(ctk.CTk):
                         vad_parameters = VadOptions(min_silence_duration_ms=500,
                                                     onset=vad_threshold,
                                                     speech_pad_ms=0)
-                    speech_chunks = get_speech_timestamps(audio_array, vad_parameters)
-                    # Pause adjustment only needs timestamps and duration from here on.
-                    del audio_array
+
+                    # Silero runs beside the engine worker: nothing needs its
+                    # pauses before the first segment, and ahead of the worker
+                    # it held up every job by ~10 s per audio hour (M1 Max).
+                    def detect_speech():
+                        nonlocal audio_array
+                        audio, audio_array = audio_array, None  # not held for the whole job
+                        if audio is None:
+                            audio = decode_audio(primary_audio_file, sampling_rate=sampling_rate)
+                        return get_speech_timestamps(audio, vad_parameters)
+                    executor = ThreadPoolExecutor(max_workers=1)
+                    vad_future = executor.submit(detect_speech)
+                    executor.shutdown(wait=False)  # its thread ends with this one task
 
                     def adjust_for_pause(segment):
                         """Adjusts start and end of segment if it falls into a pause
                         identified by the VAD"""
+                        speech_chunks = vad_future.result()
                         pause_extend = 0.2  # extend the pauses by 200ms to make the detection more robust
 
                         original_start = segment.start
