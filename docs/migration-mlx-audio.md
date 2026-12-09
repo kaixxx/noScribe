@@ -114,6 +114,11 @@ float32 with std 0.0104 — random initialisation, not our 8-bit weights. Nothin
 stdout; the only thing on stderr is an unrelated transformers tokenizer notice.
 Issue still open and unanswered. Check again before relying on a warning.
 
+**Update 2026-12-09:** #902 was closed by Blaizzy/mlx-audio#1138 (merged 2026-11-19,
+first in 0.6.8): a non-strict load now logs which parameters it left at their
+initial values. That makes the failure loud, not the load work: the pull request
+adds no key remap, so the mismatch above is still this project's to bridge. Not re-tested.
+
 **2. Re-quantising is format-only. It cannot change quality or speed.**
 
 MLX's affine quantisation is data-free — scale and bias come from each group's own

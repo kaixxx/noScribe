@@ -8,8 +8,8 @@ On German / Swiss-German interview and podcast audio it is, in our tests,
 where Whisper mis-hears them (e.g. *Wortfindungsstörungen*, not
 *Gottfindungsstörungen*), spells consistently, and produces fluent, readable
 sentences instead of literal disfluent strings. With the 3B model it runs
-several times **faster than realtime**; the 24B build is slower than the
-recording (see the table below). Left to itself it falls into repetition loops
+several times **faster than realtime**, the 24B build at about twice realtime
+(see the table below). Left to itself it falls into repetition loops
 on hard audio more often than Whisper does, which is why the engine detects a
 loop and repairs the pass instead of shipping the damage.
 
@@ -59,10 +59,10 @@ project's own and does not depend on which package loads the weights. If the
 pin ever breaks against a newer MLX, the replacement is
 [`mlx-audio`](https://github.com/Blaizzy/mlx-audio);
 [docs/migration-mlx-audio.md](docs/migration-mlx-audio.md) records what was
-verified about it (it does not load the published quantised builds, and fails
-silently doing so; it carried the same stop-token defect this engine already
-works around, fixed by this project's pull request on 2026-09-02 and not in a
-release as of 0.5.1) and the steps and acceptance criteria for the move.
+verified about it (it does not load the published quantised builds -- since
+0.6.8 it at least warns instead of failing silently; it carried the same
+stop-token defect this engine already works around, fixed by this project's pull
+request and released in 0.5.2) and the steps and acceptance criteria for the move.
 
 A frozen (PyInstaller) build does not bundle the MLX stack, so a packaged app
 shows no Voxtral models; `is_available()` checks for the packages and the
