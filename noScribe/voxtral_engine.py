@@ -722,9 +722,9 @@ def _speech_coverage(stamps, turns, t_offset):
 # language de, on 30 s of digital silence: "Die meisten der 150000 Einwohner sind
 # in den Städten und Dörfern der Umgebung ansässig."; on white noise at -60 or
 # -40 dBFS: "Ich habe mich sehr gefreut, dass Sie gekommen sind." (Cohere
-# Transcribe 2.0 returns nothing there, docs/other-asr-engines.md). It reaches
-# real transcripts. noScribe's whole job (Nemotron, then Voxtral; M4 16 GB,
-# passes of up to 416 s) on a 300-s video call followed by
+# Transcribe 2.0 returns nothing on the same audio). It reaches real
+# transcripts. noScribe's whole job (Nemotron, then Voxtral; M4 16 GB, passes of
+# up to 416 s) on a 300-s video call followed by
 #   240 s of digital silence: "Vielen ... Dank." at the end, its two words
 #     aligned 35 s and 175 s past the last turn;
 #   600 s of room noise at -50 dBFS, the third pass noise only: "kann Ihnen
@@ -736,15 +736,16 @@ def _speech_coverage(stamps, turns, t_offset):
 # 210-s recording, invented nothing: not every long pause is filled, and nothing
 # says beforehand which one will be.
 #
-# Dropped is what both the diarization and the level call silence: no turn
-# within NO_SPEECH_PAD_SEC, and an energy at least QUIET_LEVEL (16.5 dB) below
-# the median of the file's turns, the gate the pass cuts use for a pause. A pass
-# that is silence as a whole is not decoded; in a decoded one, each aligned word
-# is judged. Over the four German reference passages (3366 words) no word lies
-# farther than 0.25 s from a Nemotron turn, so the pad is four times that. The
-# level alone would not do: 91 of the video call's 844 words are quieter than
-# the gate (a quiet remote voice), all of them inside turns; what it keeps is a
-# voice Nemotron missed at full level. Without a diarization nothing is dropped.
+# Dropped is what both the level and the diarization call silence: not one
+# COVERAGE_FRAME_SEC frame within QUIET_LEVEL (16.5 dB) of the median energy of
+# the file's turns -- the gate the pass cuts use for a pause -- and no turn
+# within NO_SPEECH_PAD_SEC. A pass that is silence as a whole is not decoded; in
+# a decoded one, each aligned word is judged. Over the four German reference
+# passages (3366 words) no word lies farther than 0.25 s from a Nemotron turn,
+# so the pad is four times that. The level alone would not do: 91 of the video
+# call's 844 words are quieter than the gate (a quiet remote voice), all of them
+# inside turns. What the level keeps is a voice Nemotron missed at full level,
+# however short. Without a diarization nothing is dropped.
 NO_SPEECH_PAD_SEC = 1.0
 
 
@@ -752,6 +753,19 @@ def _mean_energy(audio):
     """Mean squared amplitude, without a squared copy of `audio`."""
     import numpy as np
     return float(np.dot(audio, audio)) / len(audio) if len(audio) else 0.0
+
+
+def _loudest_energy(audio):
+    """Mean squared amplitude of the loudest COVERAGE_FRAME_SEC frame of `audio`
+    (of all of it when shorter than a frame), without a squared copy."""
+    import numpy as np
+    frame = int(COVERAGE_FRAME_SEC * SAMPLE_RATE)
+    nf = len(audio) // frame
+    if not nf:
+        return _mean_energy(audio)
+    frames = audio[:nf * frame].reshape(nf, frame)
+    return max(float(np.einsum("ij,ij->i", frames, frames).max()) / frame,
+               _mean_energy(audio[nf * frame:]))
 
 
 def _speech_level(audio, turns):
@@ -766,18 +780,19 @@ def _speech_level(audio, turns):
 
 def _no_speech(audio, start, end, turns, level):
     """True when [start, end] (seconds, the timeline of `audio` and `turns`) is
-    silence to both the diarization and the level: no turn within
-    NO_SPEECH_PAD_SEC and its energy at least QUIET_LEVEL below `level`, the
-    file's _speech_level. `turns` may be None or empty (nobody speaks here);
-    `level` None means there is no diarization, and then nothing is silence."""
+    silence to both the level and the diarization (see NO_SPEECH_PAD_SEC).
+    `level` is the file's _speech_level; None means there is no diarization, and
+    then nothing is silence -- nor is a span with no audio under it. `turns` may
+    be None or empty: nobody speaks here."""
     if not level:
         return False
-    if any(s - NO_SPEECH_PAD_SEC < end and e + NO_SPEECH_PAD_SEC > start
-           for s, e, _ in turns or ()):
+    i0 = max(0, int(start * SAMPLE_RATE))
+    i1 = min(len(audio), max(int(end * SAMPLE_RATE), i0 + 1))
+    # The level first: it is cheap for a word and settles most of them.
+    if i1 <= i0 or _loudest_energy(audio[i0:i1]) > level * QUIET_LEVEL ** 2:
         return False
-    span = audio[int(start * SAMPLE_RATE):max(int(end * SAMPLE_RATE),
-                                              int(start * SAMPLE_RATE) + 1)]
-    return _mean_energy(span) <= level * QUIET_LEVEL ** 2
+    return not any(s - NO_SPEECH_PAD_SEC < end and e + NO_SPEECH_PAD_SEC > start
+                   for s, e, _ in turns or ())
 
 
 def _drop_words_in_silence(stamps, audio, turns, level, log_cb, label):
@@ -785,23 +800,16 @@ def _drop_words_in_silence(stamps, audio, turns, level, log_cb, label):
     on the file's timeline: `audio` the whole file, `turns` and `stamps`
     absolute. A word whose time is a guess (prob 0: the aligner spread the
     window evenly) is kept -- its time says nothing about where it was spoken."""
-    if not level or not stamps:
-        return stamps
-    lo = min(w["start"] for w in stamps) - NO_SPEECH_PAD_SEC
-    hi = max(w["end"] for w in stamps) + NO_SPEECH_PAD_SEC
-    near = [t for t in turns or () if t[1] > lo and t[0] < hi]
     kept, dropped = [], []
     for w in stamps:
-        if w.get("prob") and _no_speech(audio, w["start"], w["end"], near, level):
-            dropped.append(w["word"])
-        else:
-            kept.append(w)
+        silent = w.get("prob") and _no_speech(audio, w["start"], w["end"], turns, level)
+        (dropped if silent else kept).append(w)
     if dropped:
-        text = " ".join(dropped)
-        _log(log_cb, "info",
-             f"{label}: dropped {len(dropped)} word(s) placed where no one speaks "
-             f"(no speaker turn, quiet audio): "
-             f"\"{text if len(text) <= 120 else text[:117] + '...'}\"")
+        text = " ".join(w["word"] for w in dropped)
+        if len(text) > 120:
+            text = text[:117] + "..."
+        _log(log_cb, "info", f"{label}: dropped {len(dropped)} word(s) placed where "
+                             f"no one speaks (no speaker turn, quiet audio): \"{text}\"")
     return kept
 
 
@@ -3607,8 +3615,6 @@ def transcribe(audio_path, language="de", need_timestamps=True,
             _log(log_cb, "info", f"{label}: aligning word timestamps "
                                  f"({len(words)} words)...")
             stamps = aligner_pool.align_words(words, chunk, t_offset, turns=pass_turns)
-            stamps = _drop_words_in_silence(stamps, audio, turns, speech_level,
-                                            log_cb, label)
             if a_read < a0:
                 # Drop the *words* already covered by the previous pass (the
                 # overlap region). Filtering at word rather than cue level
@@ -3616,6 +3622,9 @@ def transcribe(audio_path, language="de", need_timestamps=True,
                 # pre-seam words nor lose its post-seam ones.
                 b = a0 / SAMPLE_RATE
                 stamps = [w for w in stamps if (w["start"] + w["end"]) / 2 >= b]
+            # After the lead-in is gone, so each word is judged by one pass only.
+            stamps = _drop_words_in_silence(stamps, audio, turns, speech_level,
+                                            log_cb, label)
             segs = _segments_from_words(stamps)
         else:
             segs = _segments_text_only(text, (a1 - a_read) / SAMPLE_RATE)

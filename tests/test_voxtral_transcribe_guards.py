@@ -20,9 +20,12 @@ from noScribe.voxtral_engine import SAMPLE_RATE  # noqa: E402
 from test_loop_breaker import ENGLISH, GERMAN  # noqa: E402
 
 
-def _wav(tmp_path, seconds):
+def _wav(tmp_path, seconds, audio=None):
+    """`seconds` of digital silence, or `audio` when given, as a WAV file."""
     p = tmp_path / "t.wav"
-    sf.write(p, np.zeros(int(seconds * SAMPLE_RATE), dtype="float32"), SAMPLE_RATE)
+    if audio is None:
+        audio = np.zeros(int(seconds * SAMPLE_RATE), dtype="float32")
+    sf.write(p, audio, SAMPLE_RATE)
     return str(p)
 
 
@@ -65,14 +68,8 @@ def stubbed(monkeypatch, tmp_path):
     repo.mkdir()
 
     def run(vox, seconds, audio=None, **kw):
-        """`seconds` of digital silence, or `audio` instead when given."""
         monkeypatch.setattr(v, "_Voxtral", lambda r: vox)
-        if audio is None:
-            path = _wav(tmp_path, seconds)
-        else:
-            path = str(tmp_path / "a.wav")
-            sf.write(path, audio, SAMPLE_RATE)
-        return v.transcribe(path, voxtral_repo=str(repo),
+        return v.transcribe(_wav(tmp_path, seconds, audio), voxtral_repo=str(repo),
                             chunk_sec=v.HARD_MIN_CHUNK_SEC, **kw)
     return run
 
@@ -359,19 +356,22 @@ def _placing_aligner(at):
     long); a time of None marks the word as spread (prob 0.0)."""
     class _Placing(_FakeAligner):
         def align_words(self, words, audio, t_offset=0.0, depth=0):
-            return [{"word": w, "start": t_offset + (t or 0.0),
-                     "end": t_offset + (t or 0.0) + 0.3, "prob": 0.0 if t is None else 0.9}
-                    for w, t in zip(words, at)]
+            out = []
+            for w, t in zip(words, at):
+                start = t_offset + (t or 0.0)
+                out.append({"word": w, "start": start, "end": start + 0.3,
+                            "prob": 0.0 if t is None else 0.9})
+            return out
     return _Placing
 
 
+TURN = [[0.0, 20.0, "S0"]]          # speech at -20 dBFS for 20 s, then the rest
+
+
 def test_a_pass_nobody_speaks_in_is_not_decoded(stubbed):
-    """The recorder left running after an interview: noScribe's whole job on a
-    300-s video call followed by 600 s of room noise at -50 dBFS ended the
-    transcript with a chatbot refusal (\"kann Ihnen nicht helfen, da ich keine
-    Informationen über die Stadt ... habe\") spread over five minutes, written
-    under the last speaker. Its pass held no speaker turn and no speech; Voxtral
-    decoded it anyway, as it decodes any audio. Such a pass must not reach the
+    """A video call followed by 600 s of room noise ended, through the whole
+    job, with a chatbot refusal spread over the noise-only last pass (see
+    NO_SPEECH_PAD_SEC): a pass with no turn and no speech must not reach the
     model at all."""
     logs = []
     vox = _Vox("Das haben wir besprochen.")
@@ -385,37 +385,48 @@ def test_a_pass_nobody_speaks_in_is_not_decoded(stubbed):
     assert "".join(s["text"] for s in segs).strip() == "Das haben wir besprochen."
 
 
+def test_a_quiet_pass_with_a_short_voice_in_it_is_decoded(stubbed):
+    """The pass gate first averaged the energy over the whole pass, so half a
+    second at speech level in 43 s of quiet -- a voice Nemotron gave no turn --
+    came out 19 dB down and the pass was skipped unheard. Only a pass in which
+    no frame reaches the gate is silence."""
+    logs = []
+    vox = _Vox("Das haben wir besprochen.")
+    stubbed(vox, 0, audio=_sound((40, -20), (50, -55), (0.5, -20), (39.5, -55)),
+            language="de", speaker_turns=[[0.0, 40.0, "S0"]],
+            log_cb=lambda level, msg: logs.append(msg))
+    assert len(vox.languages) == 2, f"{len(vox.languages)} decodes"
+    assert sum("not transcribed" in m for m in logs) == 1, logs
+
+
 def test_words_placed_in_silence_are_dropped(stubbed, monkeypatch):
-    """A pass that ends in silence: the same video call followed by 240 s of
-    digital silence ended its transcript with an invented \"Vielen ... Dank.\",
-    the two words aligned 35 s and 175 s past the last speaker turn and written
-    under that speaker -- main.py writes a sentence no turn covers under the
-    previous one. Words with no turn near them and quiet audio under them are
-    Voxtral's invention, not the recording's."""
+    """A video call followed by 240 s of digital silence ended, through the
+    whole job, with an invented "Vielen ... Dank." far past the last turn, and
+    main.py wrote it under the last speaker (see NO_SPEECH_PAD_SEC). Words with
+    no turn near them and quiet audio under them are not the recording's."""
     monkeypatch.setattr(v, "_Aligner", _placing_aligner([1.0, 2.0, 3.0, 35.0, 45.0]))
     logs = []
     segs, _ = stubbed(_Vox("Das ist gesagt. Vielen Dank."), 0,
                       audio=_sound((20, -20), (30, None)), language="de",
-                      speaker_turns=[[0.0, 20.0, "S0"]],
-                      log_cb=lambda level, msg: logs.append(msg))
+                      speaker_turns=TURN, log_cb=lambda level, msg: logs.append(msg))
     assert "".join(s["text"] for s in segs).strip() == "Das ist gesagt."
     assert any('dropped 2 word(s)' in m and '"Vielen Dank."' in m for m in logs), logs
 
 
-@pytest.mark.parametrize("case", ["no diarization", "loud", "spread", "near a turn"])
-def test_words_the_guard_cannot_judge_are_kept(stubbed, monkeypatch, case):
-    """The guard drops only what the diarization and the level both call
-    silence. Without a diarization there is no turn to go by; audio as loud as
-    speech is a voice Nemotron missed; a word the aligner could only spread over
-    the window has no real time; a word within NO_SPEECH_PAD_SEC of a turn is
-    speech the turn's edge cut short (the four German reference passages have
-    every word within 0.25 s of a turn). Dropping any of these would take real
-    words out of a transcript."""
-    after = {"loud": -20}.get(case)
-    at = [1.0, 2.0, 3.0, None if case == "spread" else
-          20.0 + v.NO_SPEECH_PAD_SEC - 0.4 if case == "near a turn" else 35.0]
-    monkeypatch.setattr(v, "_Aligner", _placing_aligner(at))
+@pytest.mark.parametrize("last_at, after_db, turns", [
+    pytest.param(35.0, None, None, id="no diarization"),
+    pytest.param(35.0, -20, TURN, id="loud"),
+    pytest.param(None, None, TURN, id="spread"),
+    pytest.param(20.0 + v.NO_SPEECH_PAD_SEC - 0.4, None, TURN, id="near a turn"),
+])
+def test_words_the_guard_cannot_judge_are_kept(stubbed, monkeypatch, last_at, after_db, turns):
+    """Only what the level and the diarization both call silence is dropped.
+    Without a diarization there is no turn to go by; audio at speech level is a
+    voice Nemotron missed; a spread word has no real time; a word within
+    NO_SPEECH_PAD_SEC of a turn is speech its edge cut short. Dropping any of
+    them would take real words out of a transcript."""
+    monkeypatch.setattr(v, "_Aligner", _placing_aligner([1.0, 2.0, 3.0, last_at]))
     segs, _ = stubbed(_Vox("Das ist gesagt. Danke."), 0,
-                      audio=_sound((20, -20), (30, after)), language="de",
-                      speaker_turns=None if case == "no diarization" else [[0.0, 20.0, "S0"]])
+                      audio=_sound((20, -20), (30, after_db)), language="de",
+                      speaker_turns=turns)
     assert "".join(s["text"] for s in segs).strip() == "Das ist gesagt. Danke."
