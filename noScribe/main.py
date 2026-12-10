@@ -244,6 +244,10 @@ force_whisper_cpu = get_config_flag('force_whisper_cpu', False)
 
 PAUSE_OPTIONS = ['none', '1sec+', '2sec+', '3sec+']
 
+# The job data main.py adds to every transcription request for the plugins
+# (noScribe/plugins/local_voxtral reads it).
+JOB_EXTENSION = 'noscribe'
+
 
 def pause_label(pause) -> str:
     """Map the pause-threshold option index back to its display label.
@@ -421,6 +425,18 @@ def _job_language_name(job: TranscriptionJob) -> str:
     )
 
 
+def _job_extension(job: TranscriptionJob) -> dict:
+    """The job data every transcription request carries for the plugins
+    (JOB_EXTENSION): whether the output needs times -- .html and .vtt embed
+    audio-sync anchors, so only a plain .txt without timestamps, speakers or
+    pause marks does without -- and the speaker names the user entered."""
+    return {JOB_EXTENSION: {
+        'needs_timing': bool(job.output_format != 'txt' or job.timestamps
+                             or job.diarization_enabled or job.pause > 0),
+        'speaker_names': list(job.speaker_names or []),
+    }}
+
+
 def _whisper_language_from_status(message_id: str, params: dict) -> str | None:
     if message_id == 'language_en_only':
         return 'en'
@@ -436,13 +452,21 @@ def _job_speaker_setting(job: TranscriptionJob) -> str:
     return str(job.num_speakers) if job.num_speakers is not None else 'auto'
 
 
-def _model_ref(value: str) -> ModelRef:
-    """Accept a qualified ref or migrate a legacy bare local model ID."""
-    return (
-        ModelRef.parse(value)
-        if ':' in value
-        else ModelRef(LOCAL_WHISPER_BACKEND, value)
-    )
+def _model_ref(value: str, inference_backend=None) -> ModelRef:
+    """Accept a qualified ref or migrate a legacy bare local model ID. A bare ID
+    stays Whisper's wherever Whisper does not lack it; otherwise it names the
+    local plugin that offers it (when the registry is given to ask), so
+    `--model voxtral-mini-8bit` works as `--model precise` does."""
+    if ':' in value:
+        return ModelRef.parse(value)
+    whisper = ModelRef(LOCAL_WHISPER_BACKEND, value)
+    if inference_backend is not None:
+        offered = [model.ref for model in inference_backend.list_models('transcription')
+                   if model.ref.model_id == value
+                   and remote_audio_suffix(inference_backend, model.ref) is None]
+        if offered and whisper not in offered:
+            return offered[0]
+    return whisper
 
 
 def confirm_output_override(
@@ -885,6 +909,7 @@ def _init_app_state(app):
     app._remote_model_refresh_pending = False
     app._remote_models_refreshed_at = float('-inf')
     app._last_remote_refresh_errors = ()
+    app._engine_progress = False
 
     # Get a list of available Whisper models.
     tmp = transcription.WhisperModelManager(app.user_models_dir)
@@ -906,6 +931,7 @@ def _init_app_state(app):
         },
         settings=app.worker_settings,
         settings_dir=Path(config_dir) / "plugin-settings",
+        corrections_dir=Path(config_dir),
         nemotron_defaults=NemotronWorkerSettings(device='cpu' if force_nemotron_cpu else 'auto'),
     )
     app.remote_backend_registration_errors = register_remote_profiles(
@@ -915,14 +941,30 @@ def _init_app_state(app):
     _update_transcription_model_catalog(app)
 
 
+def _menu_hint(inference_backend, model) -> str:
+    """What a plugin adds after a model's name in the menu (Voxtral: its RAM)."""
+    try:
+        hint = getattr(inference_backend.get(model.ref.backend_id), 'menu_hint', None)
+        return hint(model) if hint else ''
+    except Exception:
+        return ''
+
+
 def _update_transcription_model_catalog(app) -> None:
     app.transcription_models = {
         str(model.ref): model
         for model in app.inference_backend.list_models("transcription")
     }
-    app.transcription_model_options = app.inference_backend.model_options(
-        "transcription"
-    )
+    options = app.inference_backend.model_options("transcription")
+    # The transcript header and the queue name a model as the menu does, but
+    # without the hint a plugin adds there.
+    app.transcription_model_names = {
+        str(model.ref): label for label, model in options.items()
+    }
+    app.transcription_model_options = {
+        label + _menu_hint(app.inference_backend, model): model
+        for label, model in options.items()
+    }
     app.transcription_model_labels = {
         str(model.ref): label
         for label, model in app.transcription_model_options.items()
@@ -1151,7 +1193,8 @@ class App(ctk.CTk):
                                                        values=list(self.transcription_model_options.keys()),
                                                        dynamic_resizing=False)
         self.option_menu_whisper_model.grid(column=1, row=3, sticky='e', pady=5)
-        last_whisper_model = str(_model_ref(get_config('last_whisper_model', 'precise')))
+        last_whisper_model = str(_model_ref(get_config('last_whisper_model', 'precise'),
+                                            self.inference_backend))
         selected_label = _model_selection_label(self, last_whisper_model)
         if selected_label is not None:
             self.option_menu_whisper_model.set(selected_label)
@@ -2052,7 +2095,7 @@ class App(ctk.CTk):
             # Append a real, concise summary of the job's options
             try:
                 model_name = transcription_model_name(
-                    self.transcription_model_labels, job.transcription_model
+                    self.transcription_model_names, job.transcription_model
                 )
                 job_tooltip += '\n\n' + format_job_summary(job, model_name)
             except Exception:
@@ -2583,6 +2626,11 @@ class App(ctk.CTk):
         
         # Handle screen logging if requested and textbox exists
         if where != 'file': 
+            # Whether the screen log now ends mid-line, so a message arriving
+            # while transcript text streams in (written without a trailing
+            # newline) can start on a fresh line (end_open_line).
+            if txt:
+                self._log_line_open = not txt.endswith('\n')
             if txt[:-1] != t('welcome_instructions'):
                 if self._console_log_line_live and not txt.startswith('\n'):
                     print()
@@ -2661,6 +2709,12 @@ class App(ctk.CTk):
     def logn(self, txt: str = '', tags: list = [], where: str = 'both', link:str = '', tb: str = '') -> None:
         """ Log with a newline appended """
         self.log(f'{txt}\n', tags, where, link, tb)
+
+    def end_open_line(self) -> None:
+        """Finish a line left open by streamed transcript text, so the next
+        message does not get glued onto it."""
+        if getattr(self, '_log_line_open', False):
+            self.logn(where='screen')
 
     def logr(self, txt: str = '', tags: list = [], where: str = 'both', link:str = '', tb: str = '') -> None:
         """ Update the live log line. """
@@ -3200,9 +3254,11 @@ class App(ctk.CTk):
 
         try:
             model_name = transcription_model_name(
-                self.transcription_model_labels, job.transcription_model
+                self.transcription_model_names, job.transcription_model
             )
             option_info = format_transcript_options(job, model_name)
+            # The engine behind the text, for the log ("loading_voxtral").
+            transcription_engine = self._model_engine(job.transcription_model, 'whisper')
 
             # Create log file
             if not os.path.exists(f'{config_dir}/log'):
@@ -3411,7 +3467,7 @@ class App(ctk.CTk):
                             raise Exception(job.error_message)
 
                 #-------------------------------------------------------
-                # 3) Transcribe with faster-whisper
+                # 3) Transcribe with faster-whisper or Voxtral
 
                 if not remote_workflow_pending:
                     job.status = JobStatus.TRANSCRIPTION
@@ -3419,7 +3475,7 @@ class App(ctk.CTk):
 
                     self.logn()
                     self.logn(t('start_transcription'), 'highlight')
-                    self.logn(t('loading_whisper'))
+                    self.logn(t('loading_voxtral' if transcription_engine == 'voxtral' else 'loading_whisper'))
 
                 info = None
                 transcription_success = False
@@ -3760,17 +3816,27 @@ class App(ctk.CTk):
                                 save_doc()
                                 job.has_partial_transcript = True
 
-                        # per-segment progress based on total duration
-                        try:
-                            progr = round((segment.end/duration) * 100)
-                            self.set_progress(3, progr, speaker_setting)
-                        except Exception:
-                            pass
+                        # Per-segment progress, derived from where this segment
+                        # ends in the file. Whisper sends no progress messages, so
+                        # this is its only source. Voxtral does send them, and its
+                        # own estimate runs ahead of the segments it has already
+                        # emitted -- feeding both to the same bar made it jump
+                        # back roughly 28 points per chunk. An engine's own stream
+                        # is authoritative wherever there is one.
+                        if not self._engine_progress:
+                            try:
+                                progr = round((segment.end/duration) * 100)
+                                self.set_progress(3, progr, speaker_setting)
+                            except Exception:
+                                pass
                     
                     try:
                         transcription_audio = remote_audio_files.get(
                             transcription_suffix, tmp_audio_file
                         )
+                        # Until the engine reports progress of its own, on_segment
+                        # moves the bar (here and on a server, for every job anew).
+                        self._engine_progress = False
                         if remote_workflow_pending:
                             remote_workflow_result = self._run_remote_workflow(
                                 transcription_audio,
@@ -3912,6 +3978,13 @@ class App(ctk.CTk):
             self.logn(f'Error starting transcription: {str(e)}', 'error')
             tk.messagebox.showerror(title='noScribe', message=f'Error starting transcription: {str(e)}')
 
+    def _model_engine(self, model: ModelRef, default: str) -> str:
+        """The engine a model runs on ('whisper', 'voxtral')."""
+        try:
+            return self.inference_backend.get_model(model).engine or default
+        except Exception:
+            return default
+
     def _handle_cuda_fallback(self, component: str, error: Exception, job: TranscriptionJob) -> bool:
         """Automatically retry the affected component once on CPU for this job."""
         # Cancellation is never a failed retry, even if an earlier GPU attempt
@@ -3970,6 +4043,10 @@ class App(ctk.CTk):
             multilingual=job.multilingual,
             include_disfluencies=job.disfluencies,
             diarization=diarization,
+            # Local plugins only: a server without queued workflows refuses any
+            # request with extensions (RemoteHttpPlugin.transcribe).
+            extensions=({} if remote_audio_suffix(self.inference_backend, job.transcription_model)
+                        else _job_extension(job)),
         )
 
         def mark_transcription_started() -> None:
@@ -3979,10 +4056,16 @@ class App(ctk.CTk):
 
         def log_message(level: str, message: str) -> None:
             mark_transcription_started()
+            if level == 'debug':
+                self.logn(message, where='file')
+                return
+            # Transcript text streams in without trailing newlines.
+            self.end_open_line()
             self.logn(message, 'error' if level == 'error' else None)
 
         def update_progress(percent: float, detail: str | None) -> None:
             mark_transcription_started()
+            self._engine_progress = True
             self.set_progress(3, percent, _job_speaker_setting(job))
 
         def show_status(message_id: str, params: dict, level: str) -> None:
@@ -3995,6 +4078,10 @@ class App(ctk.CTk):
             else:
                 mark_transcription_started()
             message = t(message_id, **params)
+            if level == 'debug':
+                self.logn(message, where='file')
+                return
+            self.end_open_line()
             self.logn(message, 'error' if level == 'error' else None)
 
         def stream_segment(segment: TranscriptionSegment) -> None:
@@ -4018,6 +4105,7 @@ class App(ctk.CTk):
                 **({'on_reset': reset_stream} if on_reset is not None else {}),
             )
         except (InferenceWorkerError, WorkerError) as error:
+            self.end_open_line()
             if getattr(error, 'user_message_id', None):
                 self.logn(_gui_error_message(error), 'error')
                 self.logn(f'Transcription failed: {error}', where='file')
@@ -4075,7 +4163,9 @@ class App(ctk.CTk):
                     self.update_queue_table()
                     self.logn()
                     self.logn(t('start_transcription'), 'highlight')
-                    self.logn(t('loading_whisper'))
+                    self.logn(t('loading_voxtral'
+                                if self._model_engine(job.transcription_model, 'whisper') == 'voxtral'
+                                else 'loading_whisper'))
             elif event_type == 'status':
                 message_id = str(event.get('message_id') or '')
                 params = event.get('params') or {}
@@ -4110,6 +4200,7 @@ class App(ctk.CTk):
                 if operation == 'diarization':
                     self._update_diarization_progress(str(event.get('step') or ''), percent, job)
                 elif operation == 'transcription':
+                    self._engine_progress = True
                     self.set_progress(3, percent, _job_speaker_setting(job))
 
         def receive_diarization(result) -> None:
@@ -4306,7 +4397,7 @@ def run_cli_mode(args):
         # Validate and set the whisper model
         if args.model:
             try:
-                model_ref = _model_ref(args.model)
+                model_ref = _model_ref(args.model, app.inference_backend)
                 model = app.inference_backend.get_model(model_ref)
             except ValueError as error:
                 print(f"Error: {error}")
@@ -4502,7 +4593,7 @@ def noScribeMain():
         desired_model_name = None
         if getattr(args, 'model', None):
             try:
-                model_ref = str(_model_ref(args.model))
+                model_ref = str(_model_ref(args.model, app.inference_backend))
             except ValueError:
                 model_ref = None
             if model_ref in app.transcription_models:
