@@ -39,6 +39,8 @@ ja:
 
   label_language: '言語：'
   label_speaker: '話者検出：'
+  speaker_detection_none: 'オフ'
+  speaker_detection_auto: '自動'
   label_speaker_names: '名前：'
   tooltip_speaker_names: |-
     音声内の人物の名前をカンマ区切りで入力します（例：「Mona, Lena」）。

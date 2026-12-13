@@ -10,6 +10,36 @@ import noScribe.main as m
 from noScribe.main import parse_speaker_names
 
 
+def test_speaker_detection_menu_translates_labels_and_keeps_setting_values(monkeypatch):
+    translations = {
+        "speaker_detection_none": "Aus",
+        "speaker_detection_auto": "Automatisch",
+    }
+    monkeypatch.setattr(m, "t", translations.__getitem__)
+
+    def init_menu(self, master, *, values, **kwargs):
+        self._values = values
+        self._text_label = SimpleNamespace(configure=lambda **kwargs: None)
+        self._variable = None
+        self._command = None
+
+    monkeypatch.setattr(m.ctk.CTkOptionMenu, "__init__", init_menu)
+
+    menu = m._SpeakerDetectionMenu(None)
+    assert menu._values == ["Aus", "Automatisch", *(str(i) for i in range(1, 11))]
+
+    menu.set("auto")
+    assert m.ctk.CTkOptionMenu.get(menu) == "Automatisch"
+    assert menu.get() == "auto"
+
+    menu._dropdown_callback("Aus")
+    assert menu.get() == "none"
+
+    menu.set("3")
+    assert m.ctk.CTkOptionMenu.get(menu) == "3"
+    assert menu.get() == "3"
+
+
 def test_parse_splits_and_trims():
     assert parse_speaker_names("Mona, Lena") == ["Mona", "Lena"]
     assert parse_speaker_names("Mona; Lena") == ["Mona", "Lena"]

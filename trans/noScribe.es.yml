@@ -38,6 +38,8 @@ es:
 
   label_language: 'Idioma:'
   label_speaker: 'Detección de oradores:'
+  speaker_detection_none: 'Desactivada'
+  speaker_detection_auto: 'Automática'
   label_speaker_names: 'Nombres:'
   tooltip_speaker_names: |-
     Nombres de las personas en el audio, separados por comas (p. ej. "Mona, Lena").

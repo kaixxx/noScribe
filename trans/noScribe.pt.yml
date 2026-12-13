@@ -39,6 +39,8 @@ pt:
 
   label_language: 'Idioma:'
   label_speaker: 'Detecção de alto-falante:'
+  speaker_detection_none: 'Desativada'
+  speaker_detection_auto: 'Automática'
   label_speaker_names: 'Nomes:'
   tooltip_speaker_names: |-
     Nomes das pessoas no áudio, separados por vírgulas (p. ex. "Mona, Lena").

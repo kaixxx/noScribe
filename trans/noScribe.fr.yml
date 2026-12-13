@@ -38,6 +38,8 @@ fr:
 
   label_language: "Langue :"
   label_speaker: "Détection des locuteurs :"
+  speaker_detection_none: 'Désactivée'
+  speaker_detection_auto: 'Automatique'
   label_speaker_names: "Noms :"
   tooltip_speaker_names: |-
     Noms des personnes dans l'audio, séparés par des virgules (p. ex. « Mona, Lena »).

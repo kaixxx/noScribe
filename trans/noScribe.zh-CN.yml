@@ -38,6 +38,8 @@ zh-CN: &defaults
 
   label_language: '语言：'
   label_speaker: '说话人识别：'
+  speaker_detection_none: '关闭'
+  speaker_detection_auto: '自动'
   label_speaker_names: '姓名：'
   tooltip_speaker_names: |-
     音频中人物的姓名，用逗号分隔（例如"Mona, Lena"）。
