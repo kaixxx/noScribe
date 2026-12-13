@@ -39,6 +39,8 @@ de:
 
   label_language: 'Sprache:'
   label_speaker: 'Sprecher:in erkennen:'
+  speaker_detection_none: 'Aus'
+  speaker_detection_auto: 'Automatisch'
   label_speaker_names: 'Namen:'
   tooltip_speaker_names: |-
     Namen der Personen im Audio, kommagetrennt (z. B. "Mona, Lena").

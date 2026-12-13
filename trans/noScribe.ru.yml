@@ -39,6 +39,8 @@ ru:
 
   label_language: 'Язык:'
   label_speaker: 'Определение диктора:'
+  speaker_detection_none: 'Выкл.'
+  speaker_detection_auto: 'Авто'
   label_speaker_names: 'Имена:'
   tooltip_speaker_names: |-
     Имена людей в аудио через запятую (например, "Mona, Lena").

@@ -978,6 +978,26 @@ def _gui_error_message(error: BaseException, fallback: str | None = None) -> str
     return fallback or str(error)
 
 
+class _SpeakerDetectionMenu(ctk.CTkOptionMenu):
+    """Display translated labels for the speaker detection settings."""
+
+    def __init__(self, master, **kwargs):
+        self._speaker_labels = {
+            'none': t('speaker_detection_none'),
+            'auto': t('speaker_detection_auto'),
+        }
+        self._speaker_values = {label: value for value, label in self._speaker_labels.items()}
+        values = [*self._speaker_labels.values(), *(str(count) for count in range(1, 11))]
+        super().__init__(master, values=values, **kwargs)
+
+    def get(self):
+        label = super().get()
+        return self._speaker_values.get(label, label)
+
+    def set(self, value):
+        super().set(self._speaker_labels.get(value, value))
+
+
 class App(ctk.CTk):
     _console_log_line_live = False
     _screen_log_line_live = False
@@ -1168,7 +1188,7 @@ class App(ctk.CTk):
         self.label_speaker = ctk.CTkLabel(self.frame_options, text=t('label_speaker'))
         self.label_speaker.grid(column=0, row=5, sticky='w', pady=5)
 
-        self.option_menu_speaker = ctk.CTkOptionMenu(self.frame_options, width=100, values=['none', 'auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'])
+        self.option_menu_speaker = _SpeakerDetectionMenu(self.frame_options, width=100)
         self.option_menu_speaker.grid(column=1, row=5, sticky='e', pady=5)
         self.option_menu_speaker.set(get_config('last_speaker', 'auto'))
 
