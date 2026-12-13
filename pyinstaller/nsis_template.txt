@@ -12,7 +12,6 @@
 !define LICENSE_TXT "C:\Users\kai\Documents\Programmierung\2023_WhisperTranscribe\noScribe\LICENSE.txt"
 !define INSTALLER_NAME "#*installer_name*#"
 !define MAIN_APP_EXE "noScribe.exe"
-!define INSTALL_TYPE "SetShellVarContext current"
 !define REG_ROOT "HKLM"
 !define REG_APP_PATH "Software\Microsoft\Windows\CurrentVersion\App Paths\${MAIN_APP_EXE}"
 !define UNINSTALL_PATH "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -80,6 +79,10 @@ InstallDir "$PROGRAMFILES\noScribe"
 
 ######################################################################
 
+Function .onInit
+    SetShellVarContext all
+FunctionEnd
+
 Section -MainProgram
 
 ; Uninstall system wide
@@ -135,7 +138,6 @@ ${EndIf}
 
 continueInstallation:
 
-${INSTALL_TYPE}
 SetOverwrite ifnewer
 
 ; Avoid mixing files from different PyInstaller bundles when the user installs
@@ -200,7 +202,7 @@ SectionEnd
 ######################################################################
 
 Section Uninstall
-${INSTALL_TYPE}
+SetShellVarContext all
 
 ############################ FILE/DIR LIST UNINSTALL ######################################
 
