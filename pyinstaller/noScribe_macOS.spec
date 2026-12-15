@@ -35,12 +35,14 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    # The inference server is deployed from source and is not part of the
-    # desktop application bundle.
+    # The optional Voxtral stack stays out of the packaged app even when the
+    # build venv has it: a partial MLX copy would let the model picker offer
+    # Voxtral and then fail to run it. The inference server is deployed from
+    # source and is not part of the desktop application bundle.
     # Optional Torch extensions in a developer environment can otherwise
     # trigger Transformers' vision or media imports in the frozen worker.
-    excludes=['noScribe.plugins.local_pyannote', 'noScribe.server', 'uvicorn',
-              'torchvision', 'torchaudio', 'torchcodec'],
+    excludes=['noScribe.plugins.local_pyannote', 'mlx', 'mlx_lm', 'mlx_voxtral',
+              'noScribe.server', 'uvicorn', 'torchvision', 'torchaudio', 'torchcodec'],
     noarchive=False,
     optimize=0,
 )
