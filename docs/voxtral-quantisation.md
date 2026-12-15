@@ -537,14 +537,10 @@ Its peak memory was calibrated on the `generate_step` path in fresh processes:
 podcast, 17.35 / 18.99 / 22.54 GB at 300 / 600 / 1200 s of an interview — a
 line of 15.71 GB + 0.0051 GB/s. The old one-shot-prefill entry (15.2 + 0.017)
 over-predicted a ten-minute pass by 7 GB. The new `MEM_MODEL["small"]` entry and
-its margin are explained in the comment above it. What `_auto_chunk_sec()` now
-allows:
-
-| RAM | mini-8bit | small-4bit |
-|---|---:|---:|
-| 16 GB | 10 min | refused |
-| 24 GB | 10 min | ~70 s (up to ~210 s pinned) |
-| 32 GB | 10 min | **10 min** (the 600 s cap binds) |
+its margin are explained in the comment above it. `_auto_chunk_sec()` refuses
+the build on 16 GB, gives it ~70 s passes on 24 GB (up to ~210 s pinned) and
+the full 10 minutes on 32 GB, where the 600 s cap binds; the table for both
+builds is in VOXTRAL.md.
 
 So the 24B model runs on a 32 GB Mac in ten-minute passes at ~2x realtime — a
 four-hour recording in about two hours. Before choosing it, know that it is the

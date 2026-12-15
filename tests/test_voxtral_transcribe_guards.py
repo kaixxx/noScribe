@@ -155,10 +155,11 @@ def test_a_zero_ram_reserve_is_not_the_default(monkeypatch):
 
 @pytest.mark.parametrize("ram, small", [(16.0, None), (24.0, 71), (32.0, 600)])
 def test_pass_lengths_match_the_documented_table(monkeypatch, ram, small):
-    """The pass lengths per RAM size that VOXTRAL.md, docs/voxtral-quantisation.md
-    and docs/viterbi-numpy-brief.md print (mini8 10 min from 16 GB up; small
-    refused, ~70 s, 10 min), and the ~12 GB mini8 needs: a refit of MEM_MODEL
-    that moves them fails here instead of leaving the docs behind."""
+    """The pass lengths per RAM size that VOXTRAL.md's table, the small-4bit
+    section of docs/voxtral-quantisation.md and docs/viterbi-numpy-brief.md
+    print (mini8 10 min from 16 GB up; small refused, ~70 s, 10 min), and the
+    ~12 GB mini8 needs: a refit of MEM_MODEL that moves them fails here
+    instead of leaving the docs behind."""
     monkeypatch.setattr(v, "_total_ram_gb", lambda: ram)
     assert v._auto_chunk_sec("voxtral-mini-8bit") == 600
     assert round(v.min_ram_gb("voxtral-mini-8bit")) == 12
