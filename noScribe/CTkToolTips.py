@@ -14,13 +14,14 @@ class CTkToolTip(object):
     https://stackoverflow.com/questions/3221956/how-do-i-display-tooltips-in-tkinter
     """
 
-    def __init__(self, widget, text='widget info', fg_color=None):
+    def __init__(self, widget, text='widget info', fg_color=None, *, wrap_length=0):
         """
         Class initialisation.
 
         :param widget: The widget object to assign the tooltip to.
-        :param text: The text to be displayed as the tooltip.
+        :param text: Text or a callable that supplies it when the tooltip opens.
         :param fg_color:  Hex colour code (#RRGGBB), defining the colour of the tooltip. 
+        :param wrap_length: Maximum text width in pixels. Zero disables wrapping.
         """
         if fg_color is None:
             self.fg_color = self.get_color_from_name('CTkFrame', 'fg_color')
@@ -28,7 +29,7 @@ class CTkToolTip(object):
             self.fg_color = fg_color
 
         self.wait_time = 400  # milli-seconds
-        self.wrap_length = 300  # pixels
+        self.wrap_length = wrap_length
         self._widget = widget
         self.text = text
         self.x_offset: int = +20
@@ -89,8 +90,17 @@ class CTkToolTip(object):
             self._widget.after_cancel(id)
 
     def show_tooltip(self, event=None):
+        self._id = None
+        if self._tw is not None:
+            return
+        text = self.text() if callable(self.text) else self.text
+        if not text:
+            return
+
         # creates a toplevel window
         self._tw = tk.Toplevel(self._widget)
+        if self.wrap_length:
+            self._tw.withdraw()
 
         # Leaves only the label and removes the app window
         self._tw.wm_overrideredirect(True)
@@ -125,7 +135,9 @@ class CTkToolTip(object):
             fg_color=self.fg_color,
         )
         # Left-justify multi-line tooltip text for better readability
-        self.message_label = ctk.CTkLabel(self.frame, text=self.text, justify='left', anchor='w')
+        self.message_label = ctk.CTkLabel(
+            self.frame, text=text, justify='left', anchor='w', wraplength=self.wrap_length
+        )
         self.message_label.pack(
             fill="both",
             padx=self.padding[0] + self.border_width,
@@ -135,33 +147,50 @@ class CTkToolTip(object):
         # Pack the frame into the Toplevel so the label becomes visible
         self.frame.pack(fill="both", expand=True)
         
-        # Determine current pointer position for robust placement (works with synthetic events)
-        try:
-            pointer_x, pointer_y = self._widget.winfo_pointerxy()
-        except Exception:
-            # Fallback to widget origin if pointer position is unavailable
-            pointer_x = self._widget.winfo_rootx()
-            pointer_y = self._widget.winfo_rooty()
+        if self.wrap_length:
+            self._position_wrapped_tooltip(event)
+        else:
+            try:
+                pointer_x, pointer_y = self._widget.winfo_pointerxy()
+            except tk.TclError:
+                pointer_x, pointer_y = self._widget.winfo_rootx(), self._widget.winfo_rooty()
+            text_width = self.message_label.winfo_reqwidth()
+            space_on_right = self._tw.winfo_screenwidth() - pointer_x
+            offset_x = -text_width - 20 if space_on_right < text_width + 20 else self.x_offset
+            self._tw.geometry(f"+{pointer_x + offset_x}+{pointer_y + self.y_offset}")
 
-        # Calculate available space on the right side of the pointer relative to the screen
-        root_width = self._tw.winfo_screenwidth()
-        space_on_right = root_width - pointer_x
-
-        # Calculate the width of the tooltip's text based on the message label
-        text_width = self.message_label.winfo_reqwidth()
-
-        # Calculate the offset based on available space and text width to avoid going off-screen on the right side
-        offset_x = self.x_offset
-        if space_on_right < text_width + 20:  # Adjust the threshold as needed
-            offset_x = -text_width - 20  # Negative offset when space is limited on the right side
-
-        # Position the tooltip near the pointer
-        self._tw.geometry(f"+{pointer_x + offset_x}+{pointer_y + self.y_offset}")
-        
         # label = tk.Label(self._tw, text=self._text, justify='left', fg=self._fg_color,
         #                 bg=self._bg_colour, relief='solid', borderwidth=1,
         #                 wraplength=self._wrap_length)
         # label.pack(ipadx=1)
+
+    def _position_wrapped_tooltip(self, event):
+        window = self._tw
+        window.update_idletasks()
+        if self._tw is not window:
+            return
+
+        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+        # Keep the preview in the application, including on secondary displays.
+        application = self._widget.winfo_toplevel()
+        left, top = application.winfo_rootx(), application.winfo_rooty()
+        right, bottom = left + application.winfo_width(), top + application.winfo_height()
+        if event is not None and event.type == tk.EventType.FocusIn:
+            x = self._widget.winfo_rootx()
+            anchor_y = self._widget.winfo_rooty()
+            y = anchor_y + self._widget.winfo_height() + self.y_offset
+        else:
+            pointer_x, anchor_y = self._widget.winfo_pointerxy()
+            x = pointer_x + self.x_offset
+            if x + width > right:
+                x = pointer_x - self.x_offset - width
+            y = anchor_y + self.y_offset
+        if y + height > bottom:
+            y = anchor_y - self.y_offset - height
+        x = max(left, min(x, right - width))
+        y = max(top, min(y, bottom - height))
+        window.geometry(f"+{x}+{y}")
+        window.deiconify()
 
     def hide_tooltip(self):
         tw = self._tw

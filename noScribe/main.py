@@ -978,6 +978,36 @@ def _gui_error_message(error: BaseException, fallback: str | None = None) -> str
     return fallback or str(error)
 
 
+def _add_file_picker_tooltip(button, selected_files):
+    def selected_path():
+        files = selected_files()
+        return str(files[0]) if len(files) == 1 else ''
+
+    tooltip = CTkToolTip(button, text=selected_path, wrap_length=360)
+
+    # CustomTkinter binds to the drawing widgets. Keyboard focus belongs to the Tk frame.
+    tk.Misc.configure(button, takefocus=True)
+
+    def focus_in(event):
+        button.configure(border_width=1)
+        tooltip.on_enter(event)
+
+    def focus_out(event):
+        button.configure(border_width=0)
+        tooltip.on_leave(event)
+
+    def activate(event):
+        tooltip.on_leave(event)
+        button.invoke()
+        return 'break'
+
+    tk.Misc.bind(button, '<FocusIn>', focus_in, add='+')
+    tk.Misc.bind(button, '<FocusOut>', focus_out, add='+')
+    tk.Misc.bind(button, '<Escape>', tooltip.on_leave, add='+')
+    tk.Misc.bind(button, '<Return>', activate, add='+')
+    tk.Misc.bind(button, '<space>', activate, add='+')
+
+
 class App(ctk.CTk):
     _console_log_line_live = False
     _screen_log_line_live = False
@@ -1051,6 +1081,7 @@ class App(ctk.CTk):
                                                     border_width=0, anchor='w',  
                                                     text=t('label_audio_file_name'), command=self.button_audio_file_event)
         self.button_audio_file_name.place(x=3, y=3)
+        _add_file_picker_tooltip(self.button_audio_file_name, lambda: self.audio_files_list)
 
         self.button_audio_file = ctk.CTkButton(self.frame_audio_file, width=45, height=29, text='📂', command=self.button_audio_file_event)
         self.button_audio_file.place(x=213, y=2)
@@ -1067,6 +1098,7 @@ class App(ctk.CTk):
                                                     border_width=0, anchor='w',  
                                                     text=t('label_transcript_file_name'), command=self.button_transcript_file_event)
         self.button_transcript_file_name.place(x=3, y=3)
+        _add_file_picker_tooltip(self.button_transcript_file_name, lambda: self.transcript_files_list)
 
         self.button_transcript_file = ctk.CTkButton(self.frame_transcript_file, width=45, height=29, text='📂', command=self.button_transcript_file_event)
         self.button_transcript_file.place(x=213, y=2)
