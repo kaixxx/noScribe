@@ -135,23 +135,29 @@ MIN_HEADROOM_GB = 6
 #          7-17% (7-12% up to the 600 s cap passes can reach), a thinner
 #          cushion than mini8's because most of this peak is weights, which do
 #          not vary. On 32 GB the 600 s cap binds; on 24 GB it allows short
-#          passes (~70 s auto, up to ~210 s pinned).
+#          passes (~70 s auto, up to ~210 s pinned). Measured with the
+#          features in float32 (see transcribe_array) and not since, so now
+#          further on the safe side.
 #   mini8 : the 3B weights at 8 bit with the audio encoder left in bf16
-#          (tools/quantize_voxtral.py, mode dense-encoder). RECALIBRATED for the
-#          generate_step decode path (which chunks the prompt): fresh-process
-#          full-pass peaks on an M1 Max were 6.82 / 7.41 / 8.72 / 10.00 / 11.18 GB
-#          at 180 / 300 / 600 / 900 / 1200 s (two podcast files, ~1.6% apart),
-#          a clean line peak ~= 6.11 + 0.00427*s. The old one-shot-prefill path
-#          measured ~2.5x that slope (120 s = 7.7, 1100 s = 18.7 GB); switching to
-#          generate_step genuinely lowered it. The entry below keeps a safety
-#          margin over the fit (6.5 + 0.0060*s over-predicts every point by
-#          11-23%): the slope is dominated by the audio prompt-token rate (~12.5
-#          tok/s, fixed by the recording), so speech density moves it only ~6%,
-#          but machine/version variance warrants the cushion. From 24 GB up,
-#          mini8 is capped by TRUSTED_CHUNK_SEC anyway, so the recalibration now
-#          only binds at 16 GB. small6/small8 below are still on old-path
-#          numbers (local-only builds, not re-measured) -- safe, just
-#          conservative.
+#          (tools/quantize_voxtral.py, mode dense-encoder). Calibrated on the
+#          generate_step decode path (which chunks the prompt) with the
+#          features in the encoder's bf16 (transcribe_array): fresh-process
+#          full-pass peaks on an M4 were 6.11 / 6.43 / 7.13 / 7.79 / 8.50 GB at
+#          180 / 300 / 600 / 900 / 1200 s of a podcast, an interview within
+#          1.2 %, a line peak ~= 5.72 + 0.0023*s. Fed in float32 the same
+#          passes peaked at 6.75 to 11.33 GB, and an M1 Max within 1.5 % of
+#          that, so the machine moves the line far less than the dtype does.
+#          A build of your own with a float32 encoder still runs that way: at
+#          600 s 5 % over the entry, which RAM_RESERVE_GB absorbs.
+#          The entry below over-predicts every point by 11-22 %, the margin
+#          the float32 entry had: the slope is dominated by the audio
+#          prompt-token rate (~12.5 tok/s, fixed by the recording), so speech
+#          density moves it only a few per cent, but machine/version variance
+#          warrants the cushion. With it, 16 GB reaches the TRUSTED_CHUNK_SEC
+#          cap as well, so the entry now only decides which machines are
+#          refused (min_ram_gb, also the picker's RAM hint). small6/small8 are
+#          still on old-path numbers (local-only builds, not re-measured) --
+#          safe, just conservative.
 #          Why the encoder stays dense: measured against a hand-corrected
 #          German reference, quantising it costs real accuracy while costing
 #          nothing to keep -- the encoder runs ONCE per pass, so its precision
@@ -177,7 +183,7 @@ MIN_HEADROOM_GB = 6
 #          build, which is why it only allows much shorter passes on 32 GB.
 MEM_MODEL = {
     "mini":   {"fixed": 7.9, "slope": 0.016},
-    "mini8":  {"fixed": 6.5, "slope": 0.0060},   # generate_step path; see note above
+    "mini8":  {"fixed": 6.2, "slope": 0.0034},   # bf16 features; see note above
     "small":  {"fixed": 16.5, "slope": 0.0070},  # generate_step path; see note above
     "small6": {"fixed": 20.9, "slope": 0.0135},
     "small8": {"fixed": 27.4, "slope": 0.0135},

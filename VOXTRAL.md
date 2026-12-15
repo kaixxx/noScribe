@@ -97,7 +97,7 @@ making progress. Builds that cannot fit are refused before a run starts.
 
 | Build | Size | Needs | Notes |
 |---|---:|---:|---|
-| `voxtral-mini-8bit` (3B) | 6 GB | ~13 GB | **recommended** — runs on a 16 GB Mac, faster than realtime, reproduces the bf16 transcript at ~4.5× the speed |
+| `voxtral-mini-8bit` (3B) | 6 GB | ~12 GB | **recommended** — runs on a 16 GB Mac, faster than realtime, reproduces the bf16 transcript at ~4.5× the speed |
 | `voxtral-small-4bit` (24B) | 15 GB | ~23 GB | for clean, read-aloud audio and material heavy with names; ~2× realtime, runs on a 32 GB Mac |
 
 **Which of the two?** It depends on the recording. On clean, read-aloud speech
@@ -164,12 +164,12 @@ Below the cap the per-pass length is chosen from installed RAM so the estimated
 generate peak stays within physical memory (compute on swapped-out MLX buffers
 would thrash and never finish). The one-off model-load spike is allowed to swap
 — it frees before transcription starts. The sizing, a little above the measured
-peaks: mini ≈ 6.5 GB + ~0.4 GB/min, small ≈ 16.5 GB + ~0.4 GB/min. Rough
+peaks: mini ≈ 6.2 GB + ~0.2 GB/min, small ≈ 16.5 GB + ~0.4 GB/min. Rough
 per-pass lengths:
 
 | RAM | mini-8bit | small-4bit |
 |----:|:---------:|:----------:|
-| 16 GB | ~7 min | won't run (refused) |
+| 16 GB | 10 min | won't run (refused) |
 | 24 GB | 10 min | ~1 min |
 | 32 GB+ | 10 min | 10 min |
 

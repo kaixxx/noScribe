@@ -443,11 +443,10 @@ the second bound is the interesting one:
 
   | machine | pass chosen | DP peak |
   |---|---:|---:|
-  | 8 GB | 60 s (warns; likely refused) | **5 MB** |
-  | 16 GB | 416 s | **262 MB** |
-  | 24 GB and up | 600 s (clamped by `TRUSTED_CHUNK_SEC`, not RAM) | **546 MB** |
+  | 8 GB | refused (needs ~12 GB) | — |
+  | 16 GB and up | 600 s (clamped by `TRUSTED_CHUNK_SEC`, not RAM) | **546 MB** |
 
-  Above 24 GB the window stops growing, so the DP stops growing too. 3.4 GB needs a
+  Past 16 GB neither the window nor the DP grows. 3.4 GB needs a
   1500 s window, which only a config override can pin — and `FORCED_ALIGN_MAX_CELLS`
   then splits it, holding the peak at 1 GB. The cap is what makes that true, which is
   the second reason not to drop it.

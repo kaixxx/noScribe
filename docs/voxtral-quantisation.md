@@ -542,7 +542,7 @@ allows:
 
 | RAM | mini-8bit | small-4bit |
 |---|---:|---:|
-| 16 GB | ~7 min | refused |
+| 16 GB | 10 min | refused |
 | 24 GB | 10 min | ~70 s (up to ~210 s pinned) |
 | 32 GB | 10 min | **10 min** (the 600 s cap binds) |
 
@@ -623,8 +623,10 @@ which build to ship.
   refuses outright. It needs a bigger machine, and it would only matter if mixed
   builds are ever laid out differently.
 - **`MEM_MODEL` for the local-only 24B builds is stale.** `small` was
-  recalibrated with the shipped build; `small6` and `small8` still hold
-  one-shot-prefill numbers, which err on the safe side, and nobody ships them.
+  recalibrated with the shipped build, but with the features still in float32
+  (`mini8` has since been re-measured in bf16; `small` needs a 32 GB machine);
+  `small6` and `small8` still hold one-shot-prefill numbers, which err on the
+  safe side, and nobody ships them.
 - Most of the hard-audio side of this document rests on one 422-word,
   2034-character passage. That is a deliberate decision, not an oversight — but
   it is why differences under ~0.15 CER points are treated as noise throughout.

@@ -48,7 +48,7 @@ Usage:
     tell you which change did what.
 
 Examples (from the repository root, with the venv active):
-    # recommended: 3B at 8 bit, ~5 GB, needs ~13 GB RAM to run
+    # recommended: 3B at 8 bit, ~5 GB, needs ~12 GB RAM to run
     python tools/quantize_voxtral.py mistralai/Voxtral-Mini-3B-2507 \
         models/voxtral-mini-8bit 8
 
