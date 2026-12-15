@@ -9,6 +9,8 @@ uses) -- so these run in CI, where the model-gated smoke test does not.
 Driven with a stub model: no weights, no real Voxtral, but real mlx arrays,
 because the dtype promotion these pin is an mlx behaviour.
 """
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -26,7 +28,7 @@ class _Config:
 
 class _StubModel:
     """Text embeddings in bf16 (as the real embed_tokens returns), audio
-    embeddings in float32 (as the real projector returns)."""
+    embeddings in float32 (as the real projector returns for float32 features)."""
 
     config = _Config()
 
@@ -76,8 +78,9 @@ def test_non_contiguous_placeholders_keep_their_order():
 
 
 def test_the_result_is_promoted_to_the_audio_dtype():
-    """embed_tokens is bf16, the projector is float32. Scattering into the bf16
-    array would round every audio embedding away -- silently."""
+    """embed_tokens is bf16, the projector float32 when given float32 features.
+    Scattering into the bf16 array would round every audio embedding away --
+    silently."""
     ids = mx.array([[1, AUDIO_ID, AUDIO_ID, 7]])
     audio = _audio(2)
     out = _engine(audio)._merged_embeddings({"input_ids": ids, "input_features": "mel"})
@@ -135,3 +138,30 @@ def test_the_encoder_sees_the_features_it_was_given():
     engine = _engine(_audio(1))
     engine._merged_embeddings({"input_ids": ids, "input_features": "the-mel"})
     assert engine.model.seen_features == "the-mel"
+
+
+def test_transcribe_array_feeds_the_features_in_the_encoder_dtype(monkeypatch):
+    """The processor returns float32 log-Mel features; passed on as they are,
+    MLX runs the whole pass in float32 (the measurement is in transcribe_array).
+    The engine reads the encoder's dtype from the loaded build -- float16 here,
+    so an assumed bf16 would fail -- and casts the features to it."""
+    mlx_voxtral = pytest.importorskip("mlx_voxtral")
+    seen = {}
+    conv1 = SimpleNamespace(weight=mx.zeros((1,), dtype=mx.float16))
+    model = SimpleNamespace(language_model=None, lm_head=None,
+                            audio_tower=SimpleNamespace(conv1=conv1))
+    proc = SimpleNamespace(
+        _special_token_ids=None,
+        apply_transcrition_request=lambda **kw: SimpleNamespace(
+            input_ids=mx.array([[1, AUDIO_ID]]),
+            input_features=mx.zeros((1, 1, 1), dtype=mx.float32)),
+        decode=lambda ids, skip_special_tokens: "")
+    monkeypatch.setattr(mlx_voxtral, "load_voxtral_model",
+                        lambda repo, dtype=None: (model, None))
+    monkeypatch.setattr(mlx_voxtral.VoxtralProcessor, "from_pretrained",
+                        staticmethod(lambda repo: proc))
+    v = _Voxtral("stub")
+    v._fast_generate = lambda mi, max_new_tokens, **kw: (
+        seen.setdefault("dtype", mi["input_features"].dtype), mx.array([[5]]))[1]
+    v.transcribe_array(np.zeros(16000, np.float32), "de")
+    assert seen["dtype"] == mx.float16

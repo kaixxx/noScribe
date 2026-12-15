@@ -34,7 +34,7 @@ MAX_NEW = 4096
 def inputs(i):
     chunk = audio[i * n:(i + 1) * n]
     inp = vox.proc.apply_transcrition_request(audio=chunk, language=None, sampling_rate=sr)
-    return {"input_ids": inp.input_ids, "input_features": inp.input_features}
+    return {"input_ids": inp.input_ids, "input_features": inp.input_features.astype(vox._dtype)}
 
 
 def batched_greedy(mis):

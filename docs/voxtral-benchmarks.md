@@ -225,6 +225,12 @@ runs before the worker is spawned, they come on top.
 4096² bf16 GEMM. Faster hardware is the only lever there;
 this quarter of the job is what the Neural Accelerators from M5 on speed up.
 
+These figures predate 15 December 2026, when the log-Mel features were first
+cast to bf16 (`transcribe_array`). Before that, MLX carried their float32
+through the encoder into the language model, so decode ran with float32
+activations and a float32 KV cache: on the M4, 64.8 ms per token against 46.3
+after the cast. That is part of why decode lagged the weight bandwidth below.
+
 **Decode is not bandwidth-bound.** 45 tok/s × ~3.6 GB of 8-bit weights is
 ~160 GB/s against the M1 Max's 400, which fits the quantisation finding that
 halving the bytes (8 → 4 bit) buys only 12 %. That is why batching buys little.

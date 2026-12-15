@@ -2309,6 +2309,10 @@ class _Voxtral:
         self._mx = mx
         _cap_mlx_memory()
         self.model, _ = load_voxtral_model(repo, dtype=mx.bfloat16)
+        # The dtype the encoder computes in, read from the build: the loader
+        # ignores `dtype` for quantised checkpoints, and conv1 is never quantised.
+        # transcribe_array feeds the features in it.
+        self._dtype = self.model.audio_tower.conv1.weight.dtype
         self.proc = VoxtralProcessor.from_pretrained(repo)
         self.proc.feature_extractor = _PercentileFloorFeatures()
         self._STOP_TOKENS = self._resolve_stop_tokens()
@@ -2405,12 +2409,13 @@ class _Voxtral:
         300 s prompt): it is private API, and this copy is testable without the
         model, so CI covers it where the model-gated smoke test cannot.
 
-        The dtype promotion is load-bearing. `embed_tokens` returns bf16 while
-        the projector returns float32 -- its weights are bf16, but the log-Mel
-        features are float32 and MLX promotes the output to the input's dtype
-        (measured on voxtral-mini-8bit). Scattering into the bf16 array would
-        silently round every audio embedding away -- a change that looks like
-        nothing and shows up only as different logits.
+        The dtype promotion guards the audio embeddings. `embed_tokens` returns
+        bf16, the projector the dtype of the features it is given (MLX promotes
+        its bf16 weights' output to the input's dtype). transcribe_array feeds
+        the features in the encoder's bf16, so both match; float32 features
+        would give float32 embeddings, and scattering those into the bf16 array
+        would round them silently -- a change that shows up only as different
+        logits.
         """
         mx = self._mx
         import numpy as np
@@ -2497,7 +2502,17 @@ class _Voxtral:
         """
         inp = self.proc.apply_transcrition_request(audio=audio, language=language,
                                                    sampling_rate=SAMPLE_RATE)
-        mi = {"input_ids": inp.input_ids, "input_features": inp.input_features}
+        # The log-Mel features come as float32, and MLX would carry that through
+        # the encoder into the whole language model, KV cache included. In the
+        # encoder's bf16, as Mistral's reference runs it, a pass is faster at no
+        # measurable cost. Measured with voxtral-mini-8bit on the M4, 300-s video
+        # call: 64.8 -> 46.3 ms per token, the whole engine 137 -> 117 s (cool
+        # machine; 152 -> 143 s when warm), peak 6.7 -> 6.1 GB. dWER on FLEURS
+        # de (52 min, paired) -0.15 [-0.36, +0.02]; on the four hand-corrected
+        # recordings (3,431 words, paired over 50-word blocks) +0.06
+        # [-0.32, +0.47].
+        mi = {"input_ids": inp.input_ids,
+              "input_features": inp.input_features.astype(self._dtype)}
         if getattr(inp, "attention_mask", None) is not None:
             mi["attention_mask"] = inp.attention_mask
         # temperature=0.0 and NO repetition penalty, matching Mistral's reference

@@ -210,7 +210,9 @@ def test_the_engine_installs_the_percentile_floor(monkeypatch):
     mlx_voxtral = pytest.importorskip("mlx_voxtral")
     from types import SimpleNamespace
 
-    model = SimpleNamespace(language_model=None, lm_head=None)
+    conv1 = SimpleNamespace(weight=SimpleNamespace(dtype="bfloat16"))
+    model = SimpleNamespace(language_model=None, lm_head=None,
+                            audio_tower=SimpleNamespace(conv1=conv1))
     proc = SimpleNamespace(feature_extractor="library", _special_token_ids=None)
     monkeypatch.setattr(mlx_voxtral, "load_voxtral_model",
                         lambda repo, dtype=None: (model, None))

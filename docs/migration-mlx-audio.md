@@ -134,15 +134,12 @@ re-quantised build. **Do not re-run the bit sweeps.**
 **3. What could change output, and therefore must be checked:**
 
 * mlx-audio's `_merge_input_embeddings` scatters without promoting dtype, where
-  `_merged_embeddings` promotes deliberately — and on the current build that
-  promotion is needed. Measured on `voxtral-mini-8bit`: `embed_tokens` returns
-  bfloat16, but the projector returns float32, because the log-Mel features are
-  float32 (transformers' processor, which mlx-audio uses, returns them as float32
-  too, and mlx-audio does not cast them) and MLX promotes the bf16 weights'
-  output to the input's dtype. Scattering float32 into the bf16 array rounds
-  every audio embedding to bf16 (1.0001 → 1.0). Keep the promotion in any
-  migration; the failure is invisible in the text and shows up only as different
-  logits.
+  `_merged_embeddings` promotes deliberately. `embed_tokens` returns bfloat16,
+  the projector the dtype of the log-Mel features, and those come as float32
+  (transformers' processor, which mlx-audio uses, returns them as float32 too).
+  `transcribe_array` casts the features to the encoder's dtype first, so audio
+  and text embeddings already match. Keep both in any migration; the reasons sit
+  beside each (without the cast the whole pass runs in float32).
 * **Stop tokens: fixed upstream, keep resolving them anyway.** mlx-audio carried
   `_VOXTRAL_EOS_TOKEN_IDS = [2, 4, 32000]`, where 32000 is not a pad token but the
   ordinary text token `" Capital"`, so a transcript containing that word was
