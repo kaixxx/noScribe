@@ -3,5 +3,6 @@
 # h11 and annotated-doc) are reused. The server build checks the combined set.
 fastapi==0.165.1
 opentelemetry-api==1.45.3
+python-multipart==0.0.34
 starlette==1.10.0
 uvicorn==0.55.0

@@ -87,7 +87,7 @@ def test_opening_menu_retries_server_that_was_offline_at_startup(app, monkeypatc
     monkeypatch.setattr(factory, "RemoteHttpPlugin", RemotePlugin)
     app.remote_backend_profiles = (RemoteBackendProfile(
         id="server", name="Server", driver="noscribe-http-v1",
-        url="http://127.0.0.1:8766", api_key="test",
+        url="http://127.0.0.1:8766/noscribe", api_key="test",
     ),)
     assert register_remote_profiles(app.inference_backend, app.remote_backend_profiles)
     assert state["attempts"] == 1
@@ -123,7 +123,7 @@ def test_server_shutdown_removes_models_and_restart_restores_them(app, monkeypat
     monkeypatch.setattr(factory, "RemoteHttpPlugin", RemotePlugin)
     app.remote_backend_profiles = tuple(RemoteBackendProfile(
         id=backend, name=name, driver="noscribe-http-v1",
-        url="http://127.0.0.1:8766", api_key="test",
+        url="http://127.0.0.1:8766/noscribe", api_key="test",
     ) for backend, name in (("server", "Server"), ("other-server", "Other server")))
     assert register_remote_profiles(app.inference_backend, app.remote_backend_profiles) == ()
     main._update_transcription_model_catalog(app)

@@ -1,14 +1,9 @@
 import gc
+import importlib.resources as impres
 import logging
 import os
 import platform
-import sys
 from dataclasses import asdict, is_dataclass
-
-if sys.version_info >= (3, 12):
-    import importlib.resources as impres
-else:
-    import importlib_resources as impres
 
 from .worker_errors import WorkerState
 

@@ -20,6 +20,7 @@
 import argparse
 import datetime
 import html
+import importlib.resources as impres
 import json
 import locale
 import logging
@@ -42,11 +43,6 @@ from pathlib import Path
 from subprocess import Popen, run
 from tempfile import TemporaryDirectory
 from threading import Thread, get_ident
-
-if sys.version_info >= (3, 12):
-    import importlib.resources as impres
-else:
-    import importlib_resources as impres
 
 import AdvancedHTMLParser
 import appdirs
@@ -1422,7 +1418,10 @@ class App(ctk.CTk):
         for error in self.remote_backend_registration_errors:
             print(_remote_backend_error_details(error), file=sys.stderr)
             self.logn(
-                t('err_remote_backend_connection', name=error.profile.name),
+                t(
+                    error.user_message_id or 'err_remote_backend_connection',
+                    name=error.profile.name,
+                ),
                 'error',
                 where='screen',
             )
@@ -1523,7 +1522,7 @@ class App(ctk.CTk):
                         print(_remote_backend_error_details(error), file=sys.stderr)
                         self.logn(
                             t(
-                                'err_remote_backend_connection',
+                                error.user_message_id or 'err_remote_backend_connection',
                                 name=error.profile.name,
                             ),
                             'error',

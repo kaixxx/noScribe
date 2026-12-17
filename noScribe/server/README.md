@@ -1,8 +1,7 @@
 # noScribe inference server
 
-Client and server must both support HTTP protocol version 2. Version 1 clients
-cannot replace streamed partial transcripts on a CPU retry and must be updated
-together with the server. The URL prefix remains `/v1`.
+Version 3 of the native HTTP API uses the `/noscribe` namespace. Update the
+server, reverse proxy, and desktop client together when migrating from version 2.
 
 The server reuses the same `local-whisper` and `local-nemotron` plugins as the
 desktop application. It accepts atomic workflows containing transcription,
@@ -92,7 +91,7 @@ Use the noScribe source version and a new build revision for each image you
 intend to retain. The CUDA Python package set is pinned in
 `docker/requirements-cu128.lock`, with the additional HTTP dependencies pinned in
 `docker/requirements-server.lock`. The latter also needs checking when updating
-the CUDA lock or the FastAPI/Uvicorn requirements. For GPU access, the host
+the CUDA lock or the server dependencies. For GPU access, the host
 needs an NVIDIA driver for the RTX 5090 and CUDA 12.8 plus the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 On the RTX 5090, use `local-whisper/precise` for the first GPU smoke test.
@@ -155,8 +154,8 @@ services:
 ```bash
 export NOSCRIBE_RELEASE=0.8.0-r1-cuda
 docker compose up -d --no-build
-curl -fsS http://127.0.0.1:8766/health
-curl -fsS http://127.0.0.1:8766/v1/models
+curl -fsS http://127.0.0.1:8766/noscribe/health
+curl -fsS http://127.0.0.1:8766/noscribe/models
 ```
 
 On Linux, host networking lets the host's authenticated HTTPS proxy reach the
@@ -185,7 +184,7 @@ services:
 Set `NOSCRIBE_PROXY_IMAGE` to your versioned Nginx image with
 `auth_request` support. Prepare the HTTPS site, TLS files and authentication
 upstream using the [reverse-proxy example](../../deploy/nginx/noscribe.conf.example).
-Point the authentication subrequest to your actual gateway. Keep `/health`
+Point the authentication subrequest to your actual gateway. Keep `/noscribe/health`
 internal or apply the same authentication to it before exposing it. Set the
 noScribe upstream to `http://127.0.0.1:8766` and publish only proxy port 443.
 For a direct worker health check in this layout, run the request from inside
@@ -213,15 +212,21 @@ docker compose -f compose.yml -f compose.proxy.yml up -d --no-build --force-recr
 ```
 
 If the proxy is also being replaced, recreate both services together so the
-worker joins the new proxy namespace. Check `/health` and `/v1/models` after the
-switch.
+worker joins the new proxy namespace. After the switch, check the deployed
+version's health and model discovery endpoints. For this version, use
+`/noscribe/health` and `/noscribe/models`.
 
 ## Queue and upload protocol
 
-Reserve a job without audio:
+Check worker availability with `GET /noscribe/health`. Discover the models, their
+capabilities, and feature flags with `GET /noscribe/models`. The desktop client
+requires `protocol_version: 3` and the `queued_workflows` flag.
+
+Reserve a job without audio. Use a single entry in `tasks` for transcription
+or diarization on its own.
 
 ```http
-POST /v1/audio/jobs
+POST /noscribe/jobs
 Content-Type: application/json
 
 {
@@ -243,17 +248,18 @@ Content-Type: application/json
 
 Nemotron estimates the speaker count automatically, including when a client supplies `num_speakers`.
 
-The response contains `job_id`, `job_token`, `state`, and `position`. Poll with
-the token in `X-noScribe-Job-Token`. Once the state is `ready_for_upload`, send
-the audio bytes as the raw request body. Use the `.flac` filename extension
-and `audio/flac` for 16 kHz mono FLAC. For Ogg Opus, use `.opus` and
-`audio/ogg`. Opus support is advertised as `opus_upload` by `/v1/models`.
+The response contains `job_id`, `job_token`, `state`, and `position`. Poll
+`GET /noscribe/jobs/{job_id}` with the token in `X-noScribe-Job-Token`. Once
+the state is `ready_for_upload`, send the audio bytes as the raw request body.
+Use the `.flac` filename extension and `audio/flac` for 16 kHz mono FLAC.
+For Ogg Opus, use `.opus` and
+`audio/ogg`. Opus support is advertised as `opus_upload` by `/noscribe/models`.
 
 Reservation JSON is limited to 64 KiB and one workflow contains at most two
 tasks (one diarization and one transcription request).
 
 ```http
-POST /v1/audio/jobs/{job_id}/audio
+POST /noscribe/jobs/{job_id}/audio
 X-noScribe-Job-Token: <job_token>
 Content-Type: audio/flac
 Content-Length: 12345678
@@ -265,21 +271,65 @@ previous result.
 
 A CPU retry starts the same task again with a `task_started` event containing
 `retry: true`. Clients must discard the earlier segments of that task before
-consuming its replacement output. Uploading or running jobs enter `cancelling`
-on cancellation; their execution slot remains occupied until cleanup finishes.
-
-For simple integrations, the server also exposes the OpenAI-shaped paths
-`POST /v1/audio/transcriptions` and `POST /v1/audio/diarizations`. They accept
-one raw FLAC or Ogg Opus request body and query parameters such as `model` and
-`language`, and return the same NDJSON event stream. These convenience routes
-do not queue: they return HTTP 429 with `Retry-After` when the execution slot is
-occupied. They deliberately do not claim full OpenAI multipart compatibility;
-clients needing reliable waiting and combined processing should use the job
-protocol.
+consuming its replacement output. Cancel with `DELETE /noscribe/jobs/{job_id}`
+and the same job token. Uploading or running jobs enter `cancelling` and keep
+their execution slot until cleanup finishes.
 
 At most 50 reservations wait by default. A ready client has 30 seconds to
 begin its upload. Queued reservations must keep polling and expire when
 abandoned. Audio is not accepted while a reservation waits.
+
+## OpenAI-compatible transcription
+
+Use `POST /v1/audio/transcriptions` for one transcription. The native desktop
+profile still uses the `/noscribe` base. An OpenAI SDK uses the proxy URL ending
+in `/v1` and the institution's API key.
+
+```bash
+curl -fsS https://api.institut.example/v1/audio/transcriptions \
+  -H "Authorization: Bearer $NOSCRIBE_API_KEY" \
+  -F file=@interview.mp3 \
+  -F model=whisper-1
+```
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://api.institut.example/v1",
+    api_key=os.environ["NOSCRIBE_API_KEY"],
+)
+with open("interview.mp3", "rb") as audio:
+    transcript = client.audio.transcriptions.create(model="whisper-1", file=audio)
+print(transcript.text)
+```
+
+Send a multipart `file` containing WAV, MP3, M4A, FLAC or Ogg Opus audio.
+`whisper-1` selects the configured default model. `precise` selects
+`local-whisper/precise`, and qualified transcription model IDs from
+`/noscribe/models` are also accepted. Raw HTTP requests may omit `model`.
+Pass an optional two-letter language code or `auto` and choose `json`,
+`text`, `srt` or `vtt` via `response_format`. The default JSON response contains
+only `text`. SRT and VTT contain segment timestamps with no speaker labels.
+The endpoint supports one complete response after inference and returns errors
+for unsupported options such as diarization, prompts and streaming.
+
+The `openai_transcription` section in
+[the example configuration](../../noscribe-server.example.yml) sets the
+default model, language, filler-word handling and response format. Set
+`language: auto` to detect the language. Set `response_format: srt` or
+`response_format: vtt` to return timestamps by default. Choose an installed
+transcription model if this server does not offer `local-whisper/precise`.
+
+The endpoint stages the multipart upload in the runtime directory before
+joining the shared job queue. The request remains open while it waits and
+runs. A disconnect cancels its job. By default, at most two requests can hold
+staged files or execute, each with a 25 MiB audio limit capped by the server's
+global upload limit. Queue saturation returns HTTP 429 with `Retry-After`.
+Size the runtime tmpfs for staged requests as well as native uploads and a
+decoded WAV. If increasing the upload limit, update the exact Nginx location's
+body limit to allow multipart overhead.
 
 ## Zero-retention controls
 
@@ -307,7 +357,15 @@ omitted.
 `deploy/nginx/noscribe.conf.example` shows the relevant transport settings.
 Its `auth_request` target is intentionally a placeholder for the institution's
 identity/API-key gateway. Authentication, revocation, rate limits, and audit
-policy belong there, not in noScribe.
+policy belong there, not in noScribe. Preserve the `/noscribe` prefix when
+proxying requests to the worker.
+
+Set the desktop profile URL to the native service base, for example
+`https://api.institut.example/noscribe`. For a desktop client on the worker
+host, use `http://127.0.0.1:8766/noscribe`. To migrate an existing profile,
+append `/noscribe` to the old host URL, or replace a trailing `/v1` with
+`/noscribe`. Then use **Test connection** in the desktop server manager.
+See the [desktop profile guide](../plugins/README.md#remote-backend-profiles).
 
 The proxy and worker limits should match. Nginx rejects bodies over 1 GiB and
 passes request and response streams without disk buffering. Its temporary body

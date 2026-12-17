@@ -1,4 +1,5 @@
 import contextlib
+import importlib.resources as impres
 import os
 import platform
 import sys
@@ -7,11 +8,6 @@ from functools import partial
 from ...worker_errors import WorkerState
 from ..diarization_audio import load_waveform, select_device
 from ..diarization_progress import DiarizationProgress
-
-if sys.version_info >= (3, 12):
-    import importlib.resources as impres
-else:
-    import importlib_resources as impres
 
 @contextlib.contextmanager
 def hide_speechbrain():

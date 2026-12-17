@@ -35,6 +35,36 @@ def test_server_config_refuses_string_booleans():
         ServerConfig(require_tmpfs="false")
 
 
+def test_openai_transcription_defaults_can_be_configured_in_yaml(tmp_path):
+    config_path = tmp_path / "server.yml"
+    config_path.write_text(
+        "openai_transcription:\n"
+        "  model: local-whisper/custom\n"
+        "  language: de\n"
+        "  include_disfluencies: true\n"
+        "  response_format: srt\n"
+        "  max_pending_requests: 1\n",
+        encoding="utf-8",
+    )
+    settings = load_server_config(config_path).openai_transcription
+    assert settings.model == "local-whisper/custom"
+    assert settings.language == "de"
+    assert settings.include_disfluencies is True
+    assert settings.response_format == "srt"
+    assert settings.max_pending_requests == 1
+
+
+@pytest.mark.parametrize("settings", [
+    None, {"language": "invalid"}, {"include_disfluencies": "false"},
+    {"response_format": "diarized_json"}, {"max_upload_bytes": 0},
+    {"max_pending_requests": True}, {"unknown": True},
+])
+def test_openai_transcription_rejects_invalid_configuration(settings):
+    with pytest.raises(ValueError):
+        ServerConfig.from_mapping({"openai_transcription": settings})
+
+
+
 @pytest.mark.parametrize("name", ["force_cpu", "cpu_threads", "vad_threshold"])
 def test_server_config_rejects_central_worker_settings(name):
     with pytest.raises(ValueError, match="Unknown server configuration fields"):

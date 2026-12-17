@@ -13,7 +13,7 @@ def test_dummy_server_supports_the_remote_client_end_to_end(tmp_path):
     server = create_server(port=0, token="test-key", delay=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    url = f"http://127.0.0.1:{server.server_port}"
+    url = f"http://127.0.0.1:{server.server_port}/noscribe"
     profile = RemoteBackendProfile(
         id="dummy-server",
         name="Dummy-Server",
@@ -25,7 +25,7 @@ def test_dummy_server_supports_the_remote_client_end_to_end(tmp_path):
     audio_path.write_bytes(b"fLaC-dummy-audio")
 
     try:
-        unauthorized = requests.get(f"{url}/v1/models", timeout=2)
+        unauthorized = requests.get(f"{url}/models", timeout=2)
         assert unauthorized.status_code == 401
 
         plugin = RemoteHttpPlugin(profile)
