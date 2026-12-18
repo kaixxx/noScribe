@@ -48,8 +48,8 @@ import customtkinter as ctk
 import i18n
 import yaml
 from customtkinter.windows.widgets.scaling import CTkScalingBaseClass
-from faster_whisper.audio import decode_audio
-from faster_whisper.vad import VadOptions, get_speech_timestamps
+from .asr_assets import COHERE_LANGUAGES, WHISPER, WHISPER_LABEL
+from .whisper_mp_worker import pause_boundaries
 from i18n import t
 from PIL import Image
 
@@ -112,7 +112,6 @@ mp.freeze_support()
 
 # Initialize logging facility
 logging.basicConfig()
-logging.getLogger("faster_whisper").setLevel(logging.DEBUG)
 logger = logging.getLogger()
 
 app_version = '0.8'
@@ -323,7 +322,7 @@ def _show_startup_error(message: str) -> None:
         if root is not None:
             root.destroy()
 
-# determine optimal number of threads for faster-whisper (depending on cpu cores)
+# determine optimal number of threads for CrispASR (depending on cpu cores)
 if platform.system() == 'Windows':
     number_threads = get_config('threads', cpufeature.CPUFeature["num_physical_cores"])
 elif platform.system() == "Linux":
@@ -864,8 +863,8 @@ def _init_app_state(app):
     whisper_models_readme = app.user_models_dir / "readme.txt"
     if not whisper_models_readme.exists():
         with open(whisper_models_readme, "w") as file:
-            file.write('You can download custom Whisper-models for the transcription into this folder. \n'
-                       'See here for more information: https://github.com/kaixxx/noScribe/wiki/Add-custom-Whisper-models-for-transcription')
+            file.write("Place CrispASR ASR models (.gguf or Whisper ggml-*.bin) here and restart noScribe. "
+                       "Native word timestamps are required.")
 
     app.queue = TranscriptionQueue()
     app.audio_files_list = []
@@ -932,10 +931,23 @@ def _update_transcription_model_catalog(app) -> None:
 def _model_menu_values(app) -> list[str]:
     return [
         *app.transcription_model_options,
+        *([] if WHISPER_LABEL in app.transcription_model_options else [WHISPER_LABEL]),
         '--------------------',
         t('label_add_custom_models'),
         t('label_manage_servers'),
     ]
+
+
+def _sync_languages(app):
+    if not hasattr(app, "option_menu_language"):
+        return
+    selected = app.transcription_model_options.get(app.option_menu_whisper_model.get())
+    options = [name for name, code in languages.items()
+               if not selected or selected.engine != "cohere_v2"
+               or code == "auto" or code in COHERE_LANGUAGES]
+    app.option_menu_language.configure(values=options)
+    if app.option_menu_language.get() not in options:
+        app.option_menu_language.set("Auto")
 
 
 def _prepare_model_menu(app, menu) -> None:
@@ -1140,7 +1152,11 @@ class App(ctk.CTk):
                 elif value == t('label_manage_servers'):
                     self.noScribe_parent.open_server_manager()
                 else:
+                    if value == WHISPER_LABEL and value not in self.noScribe_parent.transcription_model_options:
+                        self.noScribe_parent.install_whisper()
+                        return
                     super()._dropdown_callback(value)
+                    _sync_languages(self.noScribe_parent)
         
         self.label_whisper_model = ctk.CTkLabel(self.frame_options, text=t('label_whisper_model'))
         self.label_whisper_model.grid(column=0, row=3, sticky='w', pady=5)
@@ -1155,6 +1171,7 @@ class App(ctk.CTk):
         selected_label = _model_selection_label(self, last_whisper_model)
         if selected_label is not None:
             self.option_menu_whisper_model.set(selected_label)
+            _sync_languages(self)
 
         # Mark pauses
         self.label_pause = ctk.CTkLabel(self.frame_options, text=t('label_pause'))
@@ -1511,6 +1528,7 @@ class App(ctk.CTk):
                 selected_label = _model_selection_label(self, selected_ref)
                 if selected_label is not None:
                     self.option_menu_whisper_model.set(selected_label)
+                    _sync_languages(self)
 
                 error_keys = tuple(
                     (error.profile.id, error.message) for error in errors
@@ -1990,10 +2008,43 @@ class App(ctk.CTk):
         dlg.grab_set()
         dlg.focus()
 
-    def on_whisper_model_selected(self, value):
-        print(self.option_menu_whisper_model.old_value)
-        print(value)
-        
+    def install_whisper(self):
+        if getattr(self, "_installing_whisper", False):
+            return
+        if not tk.messagebox.askyesno(title=WHISPER_LABEL, message=t("download_whisper")):
+            return
+        self._installing_whisper = True
+        menu = self.option_menu_whisper_model
+        menu.configure(state="disabled")
+
+        def finish(path=None, error=None):
+            self._installing_whisper = False
+            menu.configure(state="normal")
+            if error:
+                tk.messagebox.showerror(title=WHISPER_LABEL, message=error)
+                return
+            plugin = self.inference_backend.get(LOCAL_WHISPER_BACKEND)
+            plugin.register_model(WHISPER_LABEL, str(path))
+            _update_transcription_model_catalog(self)
+            menu.configure(values=_model_menu_values(self))
+            menu.set(WHISPER_LABEL)
+            _sync_languages(self)
+
+        def download():
+            try:
+                def progress(size):
+                    if size % (32 * 1024**2) == 0:
+                        self._dispatch_ui(lambda: self.logn(f"Whisper {size // 1024**2} MiB"))
+
+                path = WHISPER.install(self.user_models_dir, progress)
+                self._dispatch_ui(partial(finish, path))
+            except Exception as error:
+                self._dispatch_ui(partial(finish, error=str(error)))
+
+        thread = Thread(target=download, daemon=True)
+        self._worker_threads.append(thread)
+        thread.start()
+
     def on_resize(self, event):
         self.update_scrollbar_visibility()
 
@@ -3411,7 +3462,7 @@ class App(ctk.CTk):
                             raise Exception(job.error_message)
 
                 #-------------------------------------------------------
-                # 3) Transcribe with faster-whisper
+                # 3) Transcribe with CrispASR
 
                 if not remote_workflow_pending:
                     job.status = JobStatus.TRANSCRIPTION
@@ -3523,19 +3574,8 @@ class App(ctk.CTk):
                     # the upload file when the entire job runs remotely.
                     vad_threshold = self.worker_settings.vad_threshold
                     sampling_rate = 16000
-                    audio_array = decode_audio(primary_audio_file, sampling_rate=sampling_rate)
-                    duration = audio_array.shape[0] / sampling_rate
-                    try:
-                        vad_parameters = VadOptions(min_silence_duration_ms=500,
-                                                    threshold=vad_threshold,
-                                                    speech_pad_ms=0)
-                    except TypeError:
-                        vad_parameters = VadOptions(min_silence_duration_ms=500,
-                                                    onset=vad_threshold,
-                                                    speech_pad_ms=0)
-                    speech_chunks = get_speech_timestamps(audio_array, vad_parameters)
-                    # Pause adjustment only needs timestamps and duration from here on.
-                    del audio_array
+                    duration, speech_chunks = pause_boundaries(
+                        primary_audio_file, vad_threshold, lambda: self.cancel)
 
                     def adjust_for_pause(segment):
                         """Adjusts start and end of segment if it falls into a pause
@@ -3569,7 +3609,7 @@ class App(ctk.CTk):
 
                         return segment
                                     
-                    # Run Faster-Whisper in a spawned subprocess and stream segments
+                    # Run CrispASR in a spawned subprocess and stream segments
                     last_segment_end = 0
                     last_timestamp_ms = 0
                     first_segment = True
@@ -3961,7 +4001,7 @@ class App(ctk.CTk):
         return True
 
     def _run_whisper_subprocess_stream(self, tmp_audio_file: str, job, on_segment, diarization=None, on_reset=None):
-        """Run Faster-Whisper through the UI-independent local backend."""
+        """Run CrispASR through the UI-independent local backend."""
         language = None
         request = TranscriptionRequest(
             audio_path=tmp_audio_file,
@@ -4513,6 +4553,7 @@ def noScribeMain():
         if desired_model_name:
             try:
                 app.option_menu_whisper_model.set(desired_model_name)
+                _sync_languages(app)
             except Exception:
                 pass
 

@@ -7,7 +7,7 @@ it:
     
     portato su macOS da Philipp Schneider
     
-    Potenziato da Whisper (OpenAI), faster-whisper (Guillaume Klein) e pyannote (Hervé Bredin)
+    Potenziato da Whisper (OpenAI), CrispASR (CrispStrobe), Cohere Transcribe 2 e pyannote (Hervé Bredin)
   welcome_instructions: >
 
     Usa i pulsanti a sinistra per selezionare un file audio e un nome di file per la tua trascrizione finale.
@@ -173,3 +173,4 @@ it:
   # Pulsanti UI aggiuntivi
   send_queue: 'Invia attività alla coda'
   queue_run_button: 'Esegui'
+  download_whisper: Scaricare Whisper large-v3-turbo da Hugging Face (1,63 GB) nella cartella utente? L’audio resta sul dispositivo.

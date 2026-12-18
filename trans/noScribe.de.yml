@@ -7,7 +7,7 @@ de:
     
     portiert nach macOS von Philipp Schneider
     
-    powered by Whisper (OpenAI), faster-whisper (Guillaume Klein) & pyannote (Hervé Bredin)
+    powered by Whisper (OpenAI), CrispASR (CrispStrobe), Cohere Transcribe 2 & pyannote (Hervé Bredin)
   welcome_instructions: >
 
     Bitte wähle links eine Audiodatei und den Dateinamen, unter dem das fertige Transkript gespeichert werden
@@ -201,3 +201,4 @@ de:
   # Additional UI buttons
   send_queue: 'Auftrag in Warteschlange senden'
   queue_run_button: 'Ausführen'
+  download_whisper: Whisper large-v3-turbo von Hugging Face herunterladen (1,63 GB)? Das Modell wird im Benutzerordner gespeichert. Audiodaten bleiben lokal.

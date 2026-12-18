@@ -7,7 +7,7 @@ ja:
     
     ported to macOS by Philipp Schneider
     
-    Whisper (OpenAI)、faster-whisper (Guillaume Klein) & pyannote (Hervé Bredin)によって提供されています
+    Whisper (OpenAI)、CrispASR (CrispStrobe), Cohere Transcribe 2 & pyannote (Hervé Bredin)によって提供されています
   welcome_instructions: >
 
     左側のボタンを使用して、音声ファイルと転写済みのトランスクリプトのファイル名を選択してください。
@@ -173,3 +173,4 @@ ja:
   # 追加のUIボタン
   send_queue: 'ジョブをキューに送る'
   queue_run_button: '実行'
+  download_whisper: Hugging Face から Whisper large-v3-turbo（1.63 GB）をユーザーフォルダーにダウンロードしますか？音声は端末内に残ります。

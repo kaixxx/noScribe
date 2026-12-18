@@ -7,7 +7,7 @@ en:
     
     ported to macOS by Philipp Schneider
     
-    powered by Whisper (OpenAI), faster-whisper (Guillaume Klein) & pyannote (Hervé Bredin)
+    powered by Whisper (OpenAI), CrispASR (CrispStrobe), Cohere Transcribe 2 & pyannote (Hervé Bredin)
   welcome_instructions: >
 
     Use the buttons on the left to select an audio file and a filename for your finished transcript.
@@ -202,3 +202,4 @@ en:
   queue_tt_repeat_job: 'Repeat this job'
   queue_tt_edit_job: 'Open the result in the noScribe Editor'
   queue_tt_open_partial_job: 'Open partial result in the noScribe Editor'
+  download_whisper: Download Whisper large-v3-turbo from Hugging Face (1.63 GB)? The model will be saved in your user folder. Audio stays local.

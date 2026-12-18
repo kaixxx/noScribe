@@ -177,3 +177,4 @@ zh-CN: &defaults
 
 zh:
   <<: *defaults
+  download_whisper: 从 Hugging Face 下载 Whisper large-v3-turbo（1.63 GB）至用户文件夹？音频保留在本地。

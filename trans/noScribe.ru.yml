@@ -7,7 +7,7 @@ ru:
     
     портирована на macOS компанией Philipp Schneider
     
-    Работает на базе Whisper (OpenAI), faster-whisper (Guillaume Klein) и pyannote (Hervé Bredin)
+    Работает на базе Whisper (OpenAI), CrispASR (CrispStrobe), Cohere Transcribe 2 и pyannote (Hervé Bredin)
   welcome_instructions: >
 
     Используйте кнопки слева для выбора аудиофайла и имени файла для готовой транскрипции.
@@ -174,3 +174,4 @@ ru:
   # Дополнительные кнопки UI
   send_queue: 'Отправить задание в очередь'
   queue_run_button: 'Запустить'
+  download_whisper: Скачать Whisper large-v3-turbo с Hugging Face (1,63 ГБ) в папку пользователя? Аудио останется на устройстве.
