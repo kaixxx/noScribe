@@ -20,7 +20,6 @@ noScribe_binaries = []
 noScribe_hiddenimports = ['noScribe.main']
 
 noScribe_datas += [
-('../noScribeEdit/', './noScribeEdit/'), 
 ('../trans/', './trans/'), 
 ('../img/graphic_sw.png', 'img/'), 
 ('../LICENSE.txt', '.'), 
@@ -40,11 +39,13 @@ from PyInstaller.utils.hooks import collect_dynamic_libs
 
 noScribe_datas += list(bundle_files())
 noScribe_datas += collect_data_files('crispasr')
+noScribe_datas += collect_data_files('kernels', includes=['_internals/python_depends.json'])
 noScribe_binaries += collect_dynamic_libs('crispasr')
 
 noScribe_datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
 noScribe_hiddenimports.append('librosa')  # its PyInstaller hook collects the lazy modules
 noScribe_hiddenimports.append('scipy._cyutility')  # imported from SciPy's Cython extensions
+noScribe_hiddenimports.append('scipy._external.array_api_compat.numpy.fft')  # dynamically imported by SciPy
 noScribe_hiddenimports += collect_submodules('transformers.models.nemotron3_diarization')
 noScribe_hiddenimports += collect_submodules('transformers.models.nemotron_asr_streaming')
 
@@ -98,13 +99,18 @@ noScribe_exe = EXE(
     icon=['../img/noScribeLogo.ico'],
 )
 
-# assemble the dist folder with all needed DLLs, datas, etc.
+# noScribeEdit is already frozen. Analyzing its private DLLs as dependencies
+# of the host can replace the host's OpenSSL with the editor's incompatible ABI.
+from PyInstaller.building.datastruct import Tree
+editor_files = Tree(os.path.join(project_root, 'noScribeEdit'), prefix='noScribeEdit')
+
 noScribe_coll = COLLECT(
     noScribe_exe,
     noScribe_a.binaries,
     noScribe_a.zipfiles,
     noScribe_a.datas,
     noScribe_license_datas,
+    editor_files,
     strip=False,
     upx=False,
     name='noScribe'

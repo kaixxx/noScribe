@@ -23,11 +23,13 @@ from PyInstaller.utils.hooks import collect_dynamic_libs
 
 datas += list(bundle_files())
 datas += collect_data_files('crispasr')
+datas += collect_data_files('kernels', includes=['_internals/python_depends.json'])
 binaries += collect_dynamic_libs('crispasr')
 
 datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
 hiddenimports.append('librosa')  # its PyInstaller hook collects the lazy modules
 hiddenimports.append('scipy._cyutility')  # imported from SciPy's Cython extensions
+hiddenimports.append('scipy._external.array_api_compat.numpy.fft')  # dynamically imported by SciPy
 hiddenimports += collect_submodules('transformers.models.nemotron3_diarization')
 hiddenimports += collect_submodules('transformers.models.nemotron_asr_streaming')
 
