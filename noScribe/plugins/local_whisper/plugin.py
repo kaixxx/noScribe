@@ -1,4 +1,4 @@
-"""Plugin adapter for the bundled Faster Whisper worker."""
+"""Plugin adapter for the bundled CrispASR worker."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from importlib import resources
 from typing import Mapping
 
 from ...inference import LocalInferenceBackend
+from ...transcription import engine
 from ...models import ModelDescriptor, ModelRef
 from ..manifest import PluginManifest
 
@@ -27,12 +28,16 @@ class LocalWhisperPlugin:
         self._settings_store = settings_store
         self.settings_path = settings_store.path_for(self.manifest.id) if settings_store else None
 
+    def register_model(self, name, path):
+        self._host.register_asr_model(name, path)
+        self._model_paths[name] = path
+
     def list_models(self) -> list[ModelDescriptor]:
         return [
             ModelDescriptor(
                 ref=ModelRef(self.manifest.id, model_id),
                 display_name=model_id,
-                engine=self.manifest.engine or "whisper",
+                engine=engine(self._model_paths[model_id]) or "crispasr",
                 capabilities=self.manifest.capabilities,
             )
             for model_id in self._model_paths

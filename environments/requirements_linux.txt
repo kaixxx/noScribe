@@ -1,11 +1,12 @@
 # Install with `pip install -r requirements_linux.txt`
 torch==2.8
-av<19  # faster-whisper 1.2.1 passes metadata_errors to av.open(), which PyAV 19 removed
+av
 AdvancedHTMLParser
 appdirs
 customtkinter
 CTkToolTip
-faster-whisper
+crispasr==0.8.60
+psutil
 fastapi>=0.115,<1
 python-multipart>=0.0.34,<1
 Pillow

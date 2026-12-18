@@ -290,6 +290,9 @@ class LocalInferenceBackend:
             vad_threshold=self.settings.vad_threshold,
         )
 
+    def register_asr_model(self, name, path):
+        self._whisper_models[name] = path
+
     def force_cpu(self, component: str) -> None:
         if component == "whisper":
             self.settings.force_whisper_cpu = True
@@ -338,16 +341,11 @@ class LocalInferenceBackend:
         worker_args = {
             "model_path": model_path,
             "device": device_override or self.whisper_settings.device,
-            "compute_type": "auto",
             "cpu_threads": self.whisper_settings.cpu_threads,
-            "local_files_only": True,
             "audio_path": request.audio_path,
             "language": request.language,
             "multilingual": request.multilingual,
             "include_disfluencies": request.include_disfluencies,
-            "beam_size": 5,
-            "word_timestamps": True,
-            "vad_filter": True,
             "vad_threshold": self.whisper_settings.vad_threshold,
             "diarization": request.diarization.to_mapping() if request.diarization is not None else None,
             "extensions": request.extensions,

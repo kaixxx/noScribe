@@ -1,198 +1,123 @@
-import gc
-import importlib.resources as impres
-import logging
-import os
-import platform
-from dataclasses import asdict, is_dataclass
+"""CrispASR worker. Retain the entry point and queue ABI for existing clients."""
+from contextlib import closing
+from pathlib import Path
 
 from .worker_errors import WorkerState
 
-logger = logging.getLogger(__name__)
+
+def whisper_decode(model, pcm, language, args, status):
+    """Use the Whisper-specific binding because Session ignores initial_prompt."""
+    import importlib.resources as resources
+    import yaml
+    from .asr_assets import VAD_PATH
+    if not language or language == "auto":
+        model.transcribe_pcm(pcm[:480000], decode_options={"detect_language": True})
+        language = model.detected_language
+        status("language_detect", {"lang": language, "prob": "–"})
+    filename = "prompt.yml" if args.get("include_disfluencies") else "prompt_nd.yml"
+    with (resources.files("prompts") / filename).open(encoding="utf-8") as stream:
+        prompt = yaml.safe_load(stream).get(language, "")
+    # Whisper's native beam-search strategy defaults to five beams.
+    words = model.transcribe_pcm(
+        pcm, language=language, strategy=1, vad=True, vad_model_path=str(VAD_PATH),
+        vad_threshold=args.get("vad_threshold", 0.5), vad_min_silence_ms=500,
+        decode_options=dict(initial_prompt=prompt, token_timestamps=True, max_len=1,
+                            split_on_word=True, n_threads=args.get("cpu_threads", 4)),
+    )
+    return language, "".join(word.text for word in words), words
 
 
 def whisper_proc_entrypoint(args: dict, q):
-    """
-    Runs in a child process. Streams progress/logs to parent via `q`.
-    Messages put on `q` are dicts with one of the following shapes:
-      {"type": "log", "level": "info"|"warn"|"error"|"debug", "msg": "..."}
-      {"type": "status", "level": str, "message_id": str, "params": {...}}
-      {"type": "progress", "pct": float, "detail": "..."}   # optional
-      {"type": "result", "ok": True, "segments": [...], "info": {...}}
-      {"type": "state", "device": str|None, "stage": str}
-      Failed results include the structured fields from worker_errors.error_result.
-    """
-    state = WorkerState(q, args.get('device'))
+    state = WorkerState(q, args.get("device"))
+
+    def log(message):
+        q.put(dict(type="log", level="info", msg=message))
+
+    def status(message_id, params=None):
+        q.put(dict(type="status", level="info", message_id=message_id, params=params or {}))
+
     try:
-        state.update('imports')
-        # Import heavy libs only in the child
-        from faster_whisper import WhisperModel
-        from faster_whisper.audio import decode_audio
-        from faster_whisper.vad import VadOptions
-        import torch
-        import yaml
-        def status(message_id, params=None, level="info"):
-            try:
-                q.put({
-                    "type": "status",
-                    "level": level,
-                    "message_id": message_id,
-                    "params": params or {},
-                })
-            except Exception:
-                pass
-        
-        state.update('device_selection')
-        # determine device
-        device = args.get("device", "")
-        if device in ('', 'auto'):
-            if platform.system() == "Darwin":  # MAC
-                device = 'auto'
-            elif platform.system() in ('Windows', 'Linux'):
-                try:
-                    device = 'cuda' if torch.cuda.is_available() and torch.cuda.device_count() > 0 else 'cpu'
-                except:
-                    device = 'cpu'
-            else:
-                raise Exception('Platform not supported yet.')
-            
-        state.update('model_loading', device=device)
-        # Build model in child using provided options
-        model = WhisperModel(
-            str(args["model_path"]),
-            device=device,
-            compute_type=args.get("compute_type", "float16"),
-            cpu_threads=args.get("cpu_threads", 4),
-            local_files_only=args.get("local_files_only", True),
-        )
-        state.update('audio_loading', device=getattr(model.model, 'device', device))
-        q.put({"type": "log", "level": "info", "msg": f"Whisper: using {state.device}"})
+        state.update("imports")
+        import crispasr
+        import soundfile
+        from .asr_runtime import RATE, configure, native_diagnostics, segments, select_device, windows
 
-        # Prepare audio and VAD
-        audio_path = args.get("audio_path")
-        if not audio_path or not os.path.exists(audio_path):
-            raise FileNotFoundError(f"Audio path does not exist: {audio_path}")
+        path = Path(args["model_path"])
+        requested = args.get("device") or "auto"
+        state.update("device_selection")
+        device = select_device(crispasr, requested, path.stat().st_size, log)
+        state.update("model_loading", device=device)
+        crispasr.set_gpu_backend(device)
+        whisper = path.suffix.lower() == ".bin"
+        with native_diagnostics(log):
+            model = (crispasr.CrispASR(str(path)) if whisper else
+                     crispasr.Session(str(path), n_threads=args.get("cpu_threads", 4),
+                                      use_gpu=device != "cpu", verbosity=1))
+        with closing(model):
+            if not whisper:
+                configure(model, path, args)
+            log(f"CrispASR: {'whisper' if whisper else model.backend}, device={device}")
+            state.update("audio_loading")
+            language = args.get("language")
+            with soundfile.SoundFile(args["audio_path"]) as source:
+                duration = len(source) / RATE
+                status("start_transcription")
+                state.update("transcription")
+                for offset, pcm in windows(source, 30 if args.get("multilingual") else 180):
+                    if whisper:
+                        language, text, words = whisper_decode(
+                            model, pcm, None if args.get("multilingual") else language, args, status)
+                        results = [(text, words)]
+                    else:
+                        results = [(s.text, s.words) for s in model.transcribe(pcm, language=language)]
+                    for text, words in results:
+                        for part in segments(text, words, offset, language):
+                            q.put(dict(type="segment", segment=part))
+                    q.put(dict(type="progress", pct=100 * source.tell() / len(source)))
+        q.put(dict(type="result", ok=True, info=dict(duration=duration, sample_rate=RATE,
+                                                      language=language, language_probability=None)))
+    except Exception as error:
+        failure = state.failure(error)
+        if (state.device in {"cuda", "metal", "vulkan"} and isinstance(error, RuntimeError)
+                and state.stage in {"model_loading", "transcription"} and failure["classification"] == "other"):
+            failure["classification"] = "gpu_runtime"
+        q.put(failure)
 
-        status("vad")
 
-        # VAD options
-        vad_threshold = float(args.get("vad_threshold", 0.5))
-        try:
-            vad_parameters = VadOptions(min_silence_duration_ms=500, threshold=vad_threshold, speech_pad_ms=50)
-        except TypeError:
-            vad_parameters = VadOptions(min_silence_duration_ms=500, onset=vad_threshold, speech_pad_ms=50)
+def pause_worker(path, threshold, pipe):
+    """Run Silero separately, including for remotely transcribed uploads."""
+    try:
+        import crispasr
+        from .asr_assets import VAD_PATH
+        pcm = crispasr.load_audio(str(path)).samples
+        spans = crispasr.vad_segments(pcm, str(VAD_PATH), threshold=threshold, min_silence_ms=500)
+        pipe.send((len(pcm) / 16000, [dict(start=round(s.start * 16000), end=round(s.end * 16000))
+                                     for s in spans]))
+    except Exception as error:
+        pipe.send(str(error))
+    finally:
+        pipe.close()
 
-        # Language handling
-        whisper_lang = args.get("language")
-        multilingual = bool(args.get("multilingual", False))
-        
-        if not model.model.is_multilingual and whisper_lang != 'en':
-            whisper_lang = 'en'
-            multilingual = False
-            status("language_en_only")
-        
-        if multilingual:
-            whisper_lang = None
 
-        # Detect language if requested (Auto)
-        if whisper_lang is None and not multilingual:
-            audio = decode_audio(
-                audio_path, sampling_rate=model.feature_extractor.sampling_rate
-            )
-            try:
-                state.update('language_detection')
-                whisper_lang, language_probability, _ = model.detect_language(
-                    audio, vad_filter=True, vad_parameters=vad_parameters
-                )
-            finally:
-                del audio
-                gc.collect()
-            status("language_detect", {
-                "lang": whisper_lang,
-                "prob": f'{language_probability:.2f}',
-            })
-
-        # Build prompt/hotwords if disfluencies suppression is requested
-        prompt = ""
-        if args.get("include_disfluencies", False):
-            prompt_file = impres.files("prompts") / "prompt.yml"
-        else:
-            prompt_file = impres.files("prompts") / "prompt_nd.yml"
-        try:
-            with prompt_file.open("r", encoding="utf-8") as f:
-                prompt = yaml.safe_load(f).get(whisper_lang, "")
-        except Exception as e:
-            logger.exception(e)
-            status("err_loading_prompt", level="error")
-
-        # Pass the path so faster-whisper can release its original waveform
-        # after VAD, before allocating the full spectrogram (see 28650f2e).
-        state.update('preprocessing')
-        segments, info = model.transcribe(
-            audio_path,
-            language=whisper_lang,
-            multilingual=multilingual,
-            beam_size=args.get("beam_size", 5),
-            # temperature=args.get("temperature"),
-            word_timestamps=args.get("word_timestamps", True),
-            # initial_prompt=prompt,
-            hotwords=prompt,
-            vad_filter=args.get("vad_filter", True),
-            vad_parameters=vad_parameters,
-        )
-        
-        status("start_transcription")
-        
-        # Stream segments to parent as they arrive
-        state.update('transcription')
-        for s in segments:
-            try:
-                seg_d = {
-                    "start": getattr(s, "start", None),
-                    "end": getattr(s, "end", None),
-                    "text": getattr(s, "text", None),
-                }
-                words = getattr(s, "words", None)
-                if words:
-                    seg_d["words"] = [
-                        {
-                            "word": getattr(w, "word", None),
-                            "start": getattr(w, "start", None),
-                            "end": getattr(w, "end", None),
-                            "prob": getattr(w, "probability", None),
-                        }
-                        for w in words
-                    ]
-                q.put({"type": "segment", "segment": seg_d})
-            except Exception:
-                # Best-effort; continue on serialization issues
-                pass
-
-        # info into dict
-        if is_dataclass(info):
-            info_dict = asdict(info)
-        else:
-            info_dict = {}
-            for k in ("language", "language_probability", "duration", "sample_rate"):
-                if hasattr(info, k):
-                    info_dict[k] = getattr(info, k)
-
-        try:
-            q.put({"type": "result", "ok": True, "info": info_dict})
-        except Exception:
-            pass
-
-        # Cleanup VRAM (harmless on CPU)
-        try:
-            del model
-        except Exception:
-            pass
-        try:
-            torch.cuda.empty_cache()
-        except Exception:
-            pass
-        gc.collect()
-    except Exception as e:
-        try:
-            q.put(state.failure(e))
-        except Exception:
-            pass
+def pause_boundaries(path, threshold, cancelled):
+    import multiprocessing as mp
+    context = mp.get_context("spawn")
+    reader, writer = context.Pipe(duplex=False)
+    process = context.Process(target=pause_worker, args=(path, threshold, writer))
+    process.start()
+    writer.close()
+    try:
+        with reader:
+            while not reader.poll(0.2):
+                if cancelled():
+                    raise InterruptedError("VAD cancelled")
+            result = reader.recv()
+            if isinstance(result, str):
+                raise RuntimeError(result)
+            return result
+    finally:
+        process.join(timeout=0.5)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+        process.close()

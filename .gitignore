@@ -42,3 +42,4 @@ diarize_x86_64_mod_unsigned
 /pyinstaller/win_installer
 /.history-memo
 AGENTS.md
+/models/vad/*.bin

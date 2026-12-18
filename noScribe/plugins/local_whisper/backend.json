@@ -1,9 +1,9 @@
 {
   "id": "local-whisper",
-  "name": "Local Faster Whisper",
+  "name": "Local CrispASR",
   "version": "1.0.0",
   "protocol_version": 1,
-  "engine": "whisper",
+  "engine": "crispasr",
   "execution": {
     "type": "builtin",
     "adapter": "local-whisper"

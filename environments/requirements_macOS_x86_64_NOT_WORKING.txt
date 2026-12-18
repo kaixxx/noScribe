@@ -2,12 +2,13 @@
 # torch==2.8 # pyannote 4 is currently not compatible with torch 2.9; torch version is set by torchaudio
 torchaudio==2.8
 torchcodec==0.7.0
-av<19  # faster-whisper 1.2.1 passes metadata_errors to av.open(), which PyAV 19 removed
+av
 AdvancedHTMLParser
 appdirs
 customtkinter
 CTkToolTip
-faster-whisper
+crispasr==0.8.60
+psutil
 Pillow
 pyannote.audio>=4
 pyinstaller

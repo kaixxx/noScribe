@@ -1,4 +1,4 @@
-"""Bundled Faster Whisper backend plugin."""
+"""Bundled CrispASR backend plugin."""
 
 from .plugin import LocalWhisperPlugin
 

@@ -1,72 +1,83 @@
-import dataclasses
-import importlib.resources as impres
+"""Shared desktop and server catalogue. The historical plugin ID stays stable."""
 import logging
+import struct
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
+
+from .asr_assets import BUNDLED, ROOT, WHISPER, WHISPER_LABEL
 
 logger = logging.getLogger(__name__)
 
-DIR_PACKAGE_MODELS = "models"
 
-
-@dataclasses.dataclass
+@dataclass(frozen=True)
 class WhisperModel:
-    """
-    Represents a whisper model or more specifically a model that can be used
-    for transcriptions.
-    """
-
     name: str
     path: Path
 
 
+@lru_cache(maxsize=256)
+def _probe(path, modified, size):
+    # Only read format metadata here. Model loads and inference belong in the worker.
+    import crispasr
+    if path.suffix.lower() == ".bin":
+        with path.open("rb") as stream:
+            header = stream.read(48)
+        if len(header) != 48 or header[:4] != b"lmgg":
+            return None
+        vocab, context = struct.unpack_from("<ii", header, 4)
+        if vocab <= 0 or context <= 0:
+            return None
+        backend = "whisper"
+    else:
+        backend = crispasr.detect_backend_from_gguf(str(path))
+    if backend and backend in crispasr.Session.available_backends():
+        if "word-timestamps" in crispasr.backend_capabilities(backend):
+            return backend
+        logger.warning("No native word timestamps available for %s (%s)", path, backend)
+    return None
+
+
+def engine(path):
+    path = Path(path)
+    if path.name in (BUNDLED["fast"].filename, BUNDLED["precise"].filename):
+        return "cohere_v2"
+    try:
+        stat = path.stat()
+        return _probe(path, stat.st_mtime_ns, stat.st_size)
+    except (OSError, RuntimeError, ValueError) as error:
+        logger.warning("Cannot inspect %s: %s", path, error)
+        return None
+
+
+def discover(directory):
+    if not directory or not directory.is_dir():
+        return
+    for entry in sorted(directory.iterdir(), key=lambda p: p.name.casefold()):
+        if entry.is_dir() and entry.name == "vad":
+            continue
+        candidates = entry.iterdir() if entry.is_dir() else [entry]
+        for path in sorted(candidates):
+            if not path.is_file() or path.suffix.lower() not in {".gguf", ".bin"}:
+                continue
+            name = entry.name if entry.is_dir() else path.stem
+            if name in BUNDLED and path.name != BUNDLED[name].filename:
+                continue
+            if ":" in name or not engine(path):
+                logger.warning("Ignoring unsupported model %s", path)
+                continue
+            if path.name == WHISPER.filename:
+                name = WHISPER_LABEL
+            yield WhisperModel(name, path.resolve())
+            break
+
+
 class WhisperModelManager:
-    """
-    Handles whisper models. Models can either be in the package directory or in
-    given additional paths.
-
-    Currently, it supports only to get a list of available models. In the
-    future, it can be used to
-    """
-
-    def __init__(self, path_user_dir: Path | None = None):
-        self.models: dict = {}
-        self.path_user_dir = path_user_dir
-
-        # Collect models in project directory.
-        self._collect_whisper_models(impres.files(DIR_PACKAGE_MODELS))
-
-        # Collect models in user directory.
-        self._collect_whisper_models(path_user_dir)
+    def __init__(self, path_user_dir=None):
+        self.models = {}
+        for directory in (ROOT, path_user_dir):
+            for model in discover(directory):
+                self.models.setdefault(model.name, model)
 
     def get_installed_models(self):
         return self.models
-
-    def _collect_whisper_models(self, curpath: Path):
-        if not curpath.is_dir():
-            logger.warning("Given model path is not a directory: %s.", curpath)
-            return
-
-        for entry in curpath.iterdir():
-            if not entry.is_dir():
-                continue
-
-            if entry.name in self.models:
-                logger.warning(
-                    "Found duplicate model name: %s (%s).",
-                    entry.name,
-                    entry.absolute(),
-                )
-                continue
-
-            # Check here whether a `model.bin` file is present in
-            # the directory. This is necessary for a whisper model.
-            if not (entry / "model.bin").exists():
-                logger.warning(
-                    "Missing `model.bin` in model dir: %s. Ignoring.",
-                    entry.absolute(),
-                )
-                continue
-
-            self.models[entry.name] = WhisperModel(
-                name=entry.name, path=entry.absolute()
-            )

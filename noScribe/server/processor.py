@@ -328,14 +328,8 @@ def validate_uploaded_audio(path: Path, max_duration_seconds: float) -> float:
 
 
 def discover_whisper_models(directory: Path) -> dict[str, str]:
-    directory = Path(directory)
-    if not directory.is_dir():
-        return {}
-    return {
-        path.name: str(path.resolve())
-        for path in sorted(directory.iterdir(), key=lambda item: item.name.casefold())
-        if path.is_dir() and (path / "model.bin").is_file()
-    }
+    from ..transcription import discover
+    return {model.name: str(model.path) for model in discover(Path(directory))}
 
 
 def _convert_to_wav(source: Path, target: Path) -> None:

@@ -101,9 +101,9 @@ class WorkerError(Exception):
     @property
     def allows_cpu_retry(self):
         if self.classification == 'worker_crash':
-            # A native CUDA failure can bypass Python exception handling. Only
-            # retry if the worker explicitly reported selecting CUDA first.
-            return self.device == 'cuda'
+            # A native GPU failure can bypass Python exception handling. Only
+            # retry if the worker explicitly reported selecting a GPU first.
+            return self.device in ('cuda', 'vulkan', 'metal')
         return self.device not in ('cpu', 'mps') and self.classification in (
             'gpu_out_of_memory', 'gpu_runtime')
 

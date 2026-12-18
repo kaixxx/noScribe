@@ -1,4 +1,4 @@
-"""Settings schema owned by the bundled Whisper plugin."""
+"""Settings schema owned by the bundled CrispASR plugin."""
 
 from dataclasses import asdict, dataclass
 
@@ -12,7 +12,7 @@ class WhisperWorkerSettings:
     vad_threshold: float = 0.5
 
     def __post_init__(self):
-        validate_device(self.device, {"auto", "cpu", "cuda"})
+        validate_device(self.device, {"auto", "cpu", "cuda", "vulkan", "metal"})
         if type(self.cpu_threads) is not int or self.cpu_threads <= 0:
             raise ValueError("cpu_threads must be a positive integer.")
         if (type(self.vad_threshold) not in (float, int)

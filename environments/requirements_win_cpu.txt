@@ -1,12 +1,13 @@
 # Install with `pip install -r requirements_win_cpu.txt`
 torch
-av<19  # faster-whisper 1.2.1 passes metadata_errors to av.open(), which PyAV 19 removed
+av
 AdvancedHTMLParser
 appdirs
 cpufeature
 customtkinter
 CTkToolTip
-faster-whisper
+crispasr==0.8.60
+psutil
 fastapi>=0.115,<1
 python-multipart>=0.0.34,<1
 Pillow
