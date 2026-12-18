@@ -203,3 +203,26 @@ def test_declining_whisper_download_preserves_selection(app, monkeypatch):
     main.App.install_whisper(app)
     assert not app._worker_threads
     assert app.option_menu_whisper_model.get() == "fast"
+
+
+def test_confirmed_whisper_is_registered_without_restart(app, monkeypatch, tmp_path):
+    from unittest.mock import Mock
+    from noScribe.plugins.factory import create_builtin_registry
+
+    monkeypatch.setattr(main.tk.messagebox, "askyesno", lambda **kwargs: True)
+    app.inference_backend = create_builtin_registry({})
+    app.user_models_dir = tmp_path
+    app.option_menu_language = Menu("German")
+    app.option_menu_whisper_model.configure = Mock()
+    main._update_transcription_model_catalog(app)
+    install = Mock(return_value=tmp_path / main.WHISPER.filename)
+    monkeypatch.setattr(main, "WHISPER", SimpleNamespace(install=install))
+    assert main.WHISPER_LABEL in main._model_menu_values(app)
+    install.assert_not_called()
+    main.App.install_whisper(app)
+    app._worker_threads[0].join(timeout=3)
+    app.ui_tasks.pop(0)()
+    install.assert_called_once()
+    assert app.option_menu_whisper_model.get() == main.WHISPER_LABEL
+    assert main._model_menu_values(app).count(main.WHISPER_LABEL) == 1
+    assert "Ukrainian" in app.option_menu_language.values
