@@ -1,4 +1,5 @@
 """CrispASR worker. Retain the entry point and queue ABI for existing clients."""
+import os
 from contextlib import closing
 from pathlib import Path
 
@@ -38,6 +39,9 @@ def whisper_proc_entrypoint(args: dict, q):
 
     try:
         state.update("imports")
+        # Otherwise Hikari can download its own VAD inside session_open.
+        from .asr_assets import VAD_PATH
+        os.environ["HIKARI_VAD_MODEL"] = str(VAD_PATH)
         import crispasr
         import soundfile
         from .asr_runtime import RATE, configure, native_diagnostics, segments, select_device, windows
@@ -59,19 +63,46 @@ def whisper_proc_entrypoint(args: dict, q):
             log(f"CrispASR: {'whisper' if whisper else model.backend}, device={device}")
             state.update("audio_loading")
             language = args.get("language")
+            multilingual = args.get("multilingual", False)
+            if whisper:
+                # The GGML vocabulary size is also whisper.cpp's multilingual test.
+                with path.open("rb") as stream:
+                    stream.seek(4)
+                    if int.from_bytes(stream.read(4), "little") < 51865:
+                        language, multilingual = "en", False
+                        status("language_en_only")
             with soundfile.SoundFile(args["audio_path"]) as source:
                 duration = len(source) / RATE
                 status("start_transcription")
                 state.update("transcription")
-                for offset, pcm in windows(source, 30 if args.get("multilingual") else 180):
+                custom = not whisper and model.backend != "cohere_v2"
+                warned = False
+                previous = ""
+                seconds = 30 if custom or multilingual else 180
+                for offset, pcm in windows(source, seconds):
                     if whisper:
                         language, text, words = whisper_decode(
-                            model, pcm, None if args.get("multilingual") else language, args, status)
-                        results = [(text, words)]
+                            model, pcm, None if multilingual else language, args, status)
+                        results = [(text, words, None)]
                     else:
-                        results = [(s.text, s.words) for s in model.transcribe(pcm, language=language)]
-                    for text, words in results:
-                        for part in segments(text, words, offset, language):
+                        results = [(s.text, s.words, s) for s in model.transcribe(pcm, language=language)]
+                    for text, words, native in results:
+                        if previous and text and not text[0].isspace() and not previous.isspace():
+                            if language not in {"zh", "ja"} and not ("\u3000" <= text[0] <= "\u9fff"):
+                                text = " " + text
+                        try:
+                            parts = list(segments(text, words, offset, language))
+                        except ValueError:
+                            if not custom or not 0 <= native.start < native.end <= len(pcm) / RATE + 0.02:
+                                raise
+                            if not warned:
+                                log("No usable word alignment. Using native segment times only. "
+                                    "Sentence splitting and speaker assignment are less precise.")
+                                warned = True
+                            parts = [dict(text=text, start=offset + native.start,
+                                          end=offset + native.end, words=[])]
+                        for part in parts:
+                            previous = part["text"][-1]
                             q.put(dict(type="segment", segment=part))
                     q.put(dict(type="progress", pct=100 * source.tell() / len(source)))
         q.put(dict(type="result", ok=True, info=dict(duration=duration, sample_rate=RATE,
@@ -89,10 +120,28 @@ def pause_worker(path, threshold, pipe):
     try:
         import crispasr
         from .asr_assets import VAD_PATH
-        pcm = crispasr.load_audio(str(path)).samples
-        spans = crispasr.vad_segments(pcm, str(VAD_PATH), threshold=threshold, min_silence_ms=500)
-        pipe.send((len(pcm) / 16000, [dict(start=round(s.start * 16000), end=round(s.end * 16000))
-                                     for s in spans]))
+        import soundfile
+        from .asr_runtime import RATE, windows
+
+        chunks = []
+
+        def detect(offset, samples):
+            spans = crispasr.vad_segments(samples, str(VAD_PATH), threshold=threshold,
+                                         min_silence_ms=500)
+            for span in spans:
+                chunks.append(dict(start=round((offset + span.start) * RATE),
+                                   end=round((offset + span.end) * RATE)))
+
+        if Path(path).suffix.lower() == ".wav":
+            with soundfile.SoundFile(path) as source:
+                duration = len(source) / RATE
+                for offset, samples in windows(source, 600):
+                    detect(offset, samples)
+        else:
+            samples = crispasr.load_audio(str(path)).samples
+            duration = len(samples) / RATE
+            detect(0, samples)
+        pipe.send((duration, chunks))
     except Exception as error:
         pipe.send(str(error))
     finally:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
+from ..asr_assets import COHERE_LANGUAGES
 from ..audio.convert import ToWav
 from ..inference import (
     DiarizationRequest, DiarizationResult, TranscriptionRequest, InferenceCancelled,
@@ -49,13 +50,16 @@ class RegistryWorkflowProcessor:
     def validate_tasks(self, tasks: tuple[JobTask, ...]) -> None:
         for task in tasks:
             if task.operation == "transcription":
-                self._model(task, "transcription")
+                model = self._model(task, "transcription")
                 options = _options(
                     task,
                     allowed={"language", "multilingual", "include_disfluencies", "extensions", "diarization"},
                 )
-                _optional_string(options.get("language"))
-                _boolean(options.get("multilingual"), False)
+                language = _optional_string(options.get("language"))
+                multilingual = _boolean(options.get("multilingual"), False)
+                if model.engine == "cohere_v2" and (
+                        multilingual or language not in (None, "auto", *COHERE_LANGUAGES)):
+                    raise ValueError("Unsupported language for Cohere Transcribe 2.")
                 _boolean(options.get("include_disfluencies"), True)
                 if options.get("diarization") is not None:
                     try:

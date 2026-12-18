@@ -99,13 +99,13 @@ pt:
   streaming_audio: 'Transmitindo áudio para o servidor...'
   start_canceling: 'Cancelando... (aguarde um segundo)'
   start_transcription: 'Transcrição...'
-  loading_whisper: 'Carregando whisper'
+  loading_whisper: 'Carregando CrispASR'
   pyannote_cuda_retry: |-
     Erro CUDA do PyAnnote detectado. Tentando novamente na CPU. Esta nova tentativa aplica-se apenas à tarefa atual.
     Para usar sempre a CPU e evitar este erro CUDA, defina force_pyannote_cpu: true em config.yml.
   whisper_cuda_retry: |-
-    Erro CUDA do Whisper detectado. Tentando novamente na CPU. Esta nova tentativa aplica-se apenas à tarefa atual.
-    Para usar sempre a CPU e evitar este erro CUDA, defina force_whisper_cpu: true em config.yml.
+    Erro GPU do CrispASR detectado. Tentando novamente na CPU. Esta nova tentativa aplica-se apenas à tarefa atual.
+    Para usar sempre a CPU e evitar este erro GPU, defina force_whisper_cpu: true em config.yml.
   gpu_worker_crash_retry: |-
     O processo GPU do %{component} terminou inesperadamente (código de saída %{exitcode}, última etapa: %{stage}). A causa é desconhecida. Esta tarefa será tentada novamente na CPU.
     Para usar sempre a CPU, defina %{option}: true em config.yml.
@@ -140,7 +140,7 @@ pt:
   transcription_canceled: 'Você realmente deseja cancelar a transcrição?'   
   queue_cancel_all_confirm: 'Isto cancelará todas as tarefas não concluídas na fila. Deseja continuar?'
   err_user_cancelation: 'O processo foi cancelado pelo usuário.'
-  err_whisper_main: Whisper terminou com o código de erro %{e}
+  err_whisper_main: CrispASR terminou com o código de erro %{e}
   err_transcription: 'Erro na etapa 3 - transcrição'
   err_empty_transcript: 'Não foi reconhecido texto no intervalo selecionado. Verifique o áudio e as definições de transcrição.'
   rescue_saving: 'Falha ao salvar com o nome de arquivo original. Salvo em vez disso neste arquivo: %{file}'
@@ -149,7 +149,7 @@ pt:
   err_vtt_invalid_options: 'Aviso: as opções "Sobreposição", "Marcar pausas" e "Registos temporais" não são suportadas em arquivos VTT.'
   err_editor_invalid_format: 'O editor só pode ser usado com arquivos HTML. Deseja iniciá-lo mesmo assim?'
   err_editor_no_file: 'Nenhuma tarefa de transcrição concluída disponível. Iniciar o editor mesmo assim?'
-  err_invalid_model: 'Nome duplicado ignorado para o modelo whisper: "%{model_name}"'
+  err_invalid_model: 'Nome duplicado ignorado para o modelo CrispASR: "%{model_name}"'
   err_partial_not_found: 'Arquivo de transcrição parcial não encontrado.'
   log_open_partial: 'Abrindo transcrição parcial: %{file}'
 

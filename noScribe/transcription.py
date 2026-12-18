@@ -32,17 +32,20 @@ def _probe(path, modified, size):
     else:
         backend = crispasr.detect_backend_from_gguf(str(path))
     if backend and backend in crispasr.Session.available_backends():
-        if "word-timestamps" in crispasr.backend_capabilities(backend):
+        # 0.8.60 exposes verbs, but no universal 'asr' flag.
+        caps = set(crispasr.backend_capabilities(backend))
+        other = {"tts", "piano", "pitch", "beats", "chords", "tab", "separate", "s2s"}
+        if not caps.intersection(other) and backend not in {
+                "m2m100", "m2m100-wmt21", "madlad", "marian", "rvc-svc", "moss-diarize"}:
             return backend
-        logger.warning("No native word timestamps available for %s (%s)", path, backend)
     return None
 
 
 def engine(path):
     path = Path(path)
-    if path.name in (BUNDLED["fast"].filename, BUNDLED["precise"].filename):
-        return "cohere_v2"
     try:
+        if not path.is_file():
+            return None
         stat = path.stat()
         return _probe(path, stat.st_mtime_ns, stat.st_size)
     except (OSError, RuntimeError, ValueError) as error:

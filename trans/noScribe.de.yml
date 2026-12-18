@@ -121,13 +121,13 @@ de:
   streaming_audio: 'Audio wird zum Server gestreamt...'
   start_canceling: 'Abbrechen läuft...'
   start_transcription: 'Transkription...'
-  loading_whisper: 'Whisper laden'
+  loading_whisper: 'CrispASR laden'
   pyannote_cuda_retry: |-
     PyAnnote CUDA-Fehler erkannt. Erneuter Versuch auf der CPU. Dieser erneute Versuch gilt nur für den aktuellen Auftrag.
     Um dauerhaft die CPU zu verwenden und diesen CUDA-Fehler zu vermeiden, setzen Sie force_pyannote_cpu: true in config.yml.
   whisper_cuda_retry: |-
-    Whisper CUDA-Fehler erkannt. Erneuter Versuch auf der CPU. Dieser erneute Versuch gilt nur für den aktuellen Auftrag.
-    Um dauerhaft die CPU zu verwenden und diesen CUDA-Fehler zu vermeiden, setzen Sie force_whisper_cpu: true in config.yml.
+    CrispASR GPU-Fehler erkannt. Erneuter Versuch auf der CPU. Dieser erneute Versuch gilt nur für den aktuellen Auftrag.
+    Um dauerhaft die CPU zu verwenden und diesen GPU-Fehler zu vermeiden, setzen Sie force_whisper_cpu: true in config.yml.
   gpu_worker_crash_retry: |-
     Der GPU-Prozess für %{component} wurde unerwartet beendet (Exit-Code %{exitcode}, letzter Schritt: %{stage}). Die Ursache ist unbekannt. Dieser Auftrag wird auf der CPU erneut versucht.
     Um dauerhaft die CPU zu verwenden, setzen Sie %{option}: true in config.yml.
@@ -166,7 +166,7 @@ de:
   transcription_canceled: 'Transkription wirklich abbrechen?'
   queue_cancel_all_confirm: 'Dadurch werden alle unerledigten Aufträge in der Warteschlange abgebrochen. Möchten Sie fortfahren?'
   err_user_cancelation: 'Abbruch durch Nutzer:in'
-  err_whisper_main: 'whisper wurde mit folgendem Fehler beendet: %{e}'
+  err_whisper_main: 'CrispASR wurde mit folgendem Fehler beendet: %{e}'
   err_transcription: 'Fehler im 3. Schritt - Transkription'
   err_empty_transcript: 'Im ausgewählten Bereich wurde kein Text erkannt. Prüfen Sie die Audiodatei und die Transkriptionseinstellungen.'
   rescue_saving: 'Beim Speichern unter dem ursprünglichen Dateinamen ist ein Fehler aufgetreten. Stattdessen wurde das Transkript in dieser Datei gesichert: %{file}'
@@ -175,7 +175,7 @@ de:
   err_vtt_invalid_options: 'Achtung: Die Optionen "Überlappende Sprache", "Pausen markieren" und "Zeitmarken" werden bei der VTT-Ausgabe nicht unterstützt.'
   err_editor_invalid_format: 'Der Editor kann nur mit html-Dateien verwendet werden. Trotzdem starten?'
   err_editor_no_file: 'Kein abgeschlossener Transkriptionsauftrag verfügbar. Editor trotzdem starten?'
-  err_invalid_model: 'Ignorierter doppelter Name für whisper-Modell: "%{model_name}"'
+  err_invalid_model: 'Ignorierter doppelter Name für CrispASR-Modell: "%{model_name}"'
   err_partial_not_found: 'Teil-Transkriptdatei nicht gefunden.'
   log_open_partial: 'Teil-Transkript wird geöffnet: %{file}'
 

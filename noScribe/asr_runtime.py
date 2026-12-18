@@ -16,7 +16,10 @@ def devices(crisp):
     path = Path(_find_lib())
     # Loading CrispASR registers the backends linked into this wheel.
     crisp.Session.available_backends()
-    lib = C.CDLL(str(path.with_name(path.name.replace("crispasr", "ggml"))))
+    try:
+        lib = C.CDLL(str(path.with_name(path.name.replace("crispasr", "ggml"))))
+    except OSError:
+        lib = C.CDLL(str(path))  # statically linked GGML on some platforms
     lib.ggml_backend_dev_count.restype = C.c_size_t
     get = lib.ggml_backend_dev_get
     get.argtypes, get.restype = [C.c_size_t], C.c_void_p
@@ -43,6 +46,8 @@ def select_device(crisp, requested, size, log):
     import psutil
     ram = psutil.virtual_memory().available
     log(f"Available RAM: {ram // 2**20} MiB, weights: {size // 2**20} MiB")
+    if ram < 2 * size:
+        log("Low free RAM relative to model size. Loading may require paging.")
     if requested == "cpu":
         return "cpu"
     try:
@@ -56,7 +61,9 @@ def select_device(crisp, requested, size, log):
             log(f"{kind}: {free // 2**20} MiB free")
             if not free or free >= size + 512 * 2**20:
                 return kind
-    if requested != "auto" or available:
+    if requested != "auto":
+        raise RuntimeError(f"Requested CrispASR device unavailable or insufficient VRAM: {requested}")
+    if available:
         log("No suitable GPU with sufficient memory, using CPU")
     return "cpu"
 

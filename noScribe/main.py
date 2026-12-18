@@ -636,7 +636,7 @@ Examples:
     
     # Special argument to show available models
     parser.add_argument('--help-models', action='store_true',
-                       help='Show available Whisper models and exit')
+                       help='Show available transcription models and exit')
     
     # Required arguments (when not using --help-models)
     parser.add_argument('audio_file', nargs='?',
@@ -864,7 +864,7 @@ def _init_app_state(app):
     if not whisper_models_readme.exists():
         with open(whisper_models_readme, "w") as file:
             file.write("Place CrispASR ASR models (.gguf or Whisper ggml-*.bin) here and restart noScribe. "
-                       "Native word timestamps are required.")
+                       "Models without word timestamps use coarser native segment times.")
 
     app.queue = TranscriptionQueue()
     app.audio_files_list = []
@@ -885,7 +885,7 @@ def _init_app_state(app):
     app._remote_models_refreshed_at = float('-inf')
     app._last_remote_refresh_errors = ()
 
-    # Get a list of available Whisper models.
+    # Get a list of available transcription models.
     tmp = transcription.WhisperModelManager(app.user_models_dir)
     app.local_whisper_models = tmp.get_installed_models()
     try:
@@ -3992,7 +3992,7 @@ class App(ctk.CTk):
         job.gpu_errors[component] = error
         if error.classification == 'worker_crash':
             message = t('gpu_worker_crash_retry',
-                        component={'pyannote': 'PyAnnote', 'nemotron': 'Nemotron', 'whisper': 'Whisper'}[component],
+                        component={'pyannote': 'PyAnnote', 'nemotron': 'Nemotron', 'whisper': 'CrispASR'}[component],
                         exitcode=error.exitcode, stage=error.stage,
                         option=f'force_{component}_cpu')
         else:
@@ -4363,7 +4363,7 @@ def run_cli_mode(args):
             elif app.transcription_models:
                 args.model = next(iter(app.transcription_models))
             else:
-                print("Error: No Whisper models found.")
+                print("Error: No transcription models found.")
                 return 1
         
         # Create job from CLI arguments
@@ -4423,14 +4423,14 @@ def run_cli_mode(args):
             _cleanup_app(app)
 
 def show_available_models():
-    """Show available Whisper models"""
+    """Show available transcription models"""
     app = None
     try:
         # Create headless app instance to get models
         app = HeadlessApp()
         models = app.inference_backend.list_models("transcription")
         
-        print("Available Whisper models:")
+        print("Available transcription models:")
         for model in models:
             print(f"  - {model.ref} ({model.display_name})")
         
@@ -4584,7 +4584,9 @@ def noScribeMain():
             app.entry_stop.delete(0, 'end')
             app.entry_stop.insert(0, args.stop)
         if getattr(args, 'language', None):
-            app.option_menu_language.set(args.language)
+            name = next((name for name, code in languages.items() if code == args.language), args.language)
+            app.option_menu_language.set(name)
+            _sync_languages(app)
         if getattr(args, 'pause', None):
             app.option_menu_pause.set(args.pause)
         if getattr(args, 'speaker_detection', None):

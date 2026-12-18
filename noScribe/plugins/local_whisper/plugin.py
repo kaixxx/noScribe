@@ -33,15 +33,24 @@ class LocalWhisperPlugin:
         self._model_paths[name] = path
 
     def list_models(self) -> list[ModelDescriptor]:
-        return [
-            ModelDescriptor(
-                ref=ModelRef(self.manifest.id, model_id),
-                display_name=model_id,
-                engine=engine(self._model_paths[model_id]) or "crispasr",
-                capabilities=self.manifest.capabilities,
-            )
-            for model_id in self._model_paths
-        ]
+        models = []
+        for model_id, path in self._model_paths.items():
+            backend = engine(path) or "crispasr"
+            capabilities = self.manifest.capabilities
+            if backend == "cohere_v2":
+                capabilities = capabilities - {"multilingual"}
+            elif backend not in {"crispasr", "whisper"}:
+                import crispasr
+                caps = crispasr.backend_capabilities(backend)
+                capabilities = {"transcription"}
+                if "word-timestamps" in caps:
+                    capabilities.add("word_timestamps")
+                if "language-detect" in caps:
+                    capabilities.add("language_detection")
+            models.append(ModelDescriptor(
+                ref=ModelRef(self.manifest.id, model_id), display_name=model_id,
+                engine=backend, capabilities=frozenset(capabilities)))
+        return models
 
     def transcribe(self, request, **callbacks):
         return self._host.transcribe(request, **callbacks)
