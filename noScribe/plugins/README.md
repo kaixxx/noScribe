@@ -72,9 +72,9 @@ And `local-nemotron.yml`:
 device: cuda
 ```
 
-Whisper accepts `auto`, `cpu`, `cuda`; Nemotron additionally accepts `mps`.
+CrispASR accepts `auto`, `cpu`, `cuda`, `metal` and `vulkan`. Nemotron accepts `auto`, `cpu`, `cuda` and `mps`.
 `auto` retains automatic device selection and permits one CPU retry for a
-classified GPU failure or a native worker crash after CUDA was selected.
+classified GPU failure or a native worker crash after a GPU was selected.
 Desktop and server retries apply only to the current task, without prompts or
 changes to plugin settings. The next job tries the configured hardware again.
 Explicit devices are passed through without automatic fallback; an unavailable
@@ -196,7 +196,7 @@ or external plugin may instead advertise models from several engines.
 - `remote`: a configuration package using a driver bundled with noScribe.
   The bundled `noscribe-http-v1` driver is implemented in `remote_http/`.
 
-Whisper and Nemotron use `builtin`, so they share the
+CrispASR and Nemotron use `builtin`, so they share the
 same PyInstaller runtime and dependencies. The execution type is packaging
 metadata; all plugins are exposed through the same registry interface.
 
@@ -215,7 +215,7 @@ The response identifies the protocol and advertises model capabilities:
     {
       "id": "local-whisper/precise",
       "name": "precise",
-      "engine": "faster-whisper",
+      "engine": "cohere_v2",
       "capabilities": ["transcription"]
     }
   ]
@@ -326,7 +326,7 @@ iteration and indexing for segment-only consumers. `None` means no diarization
 was performed; an empty result means it ran and found no segments. Desktop and
 server workflows pass the complete result as `TranscriptionRequest.diarization`
 to subsequent transcription. Workers may ignore this context. The built-in
-Whisper adapter sends it to the worker without changing Whisper inference.
+CrispASR adapter forwards it without changing ASR inference.
 
 All timestamps refer to the supplied audio excerpt, without the desktop's
 transcript offset. Diarization uses milliseconds internally and in local worker

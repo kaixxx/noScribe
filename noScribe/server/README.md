@@ -42,8 +42,8 @@ instead. No separate server requirements installation is needed.
 
 Fetch the bundled Nemotron checkpoint with `git lfs pull` when preparing the source checkout. The server loads it from the plugin directory offline.
 
-The configured Whisper directory contains one subdirectory per model, each
-with a `model.bin`. Worker settings belong to the server administrator and are
+Run `python -m noScribe.asr_assets` to install the verified Cohere and Silero files.
+The historical `whisper_models_dir` now accepts CrispASR GGUF and Whisper GGML files. Worker settings belong to the server administrator and are
 not taken from the desktop configuration or remote job options.
 
 Each plugin reads its own YAML file from `plugin_settings_dir`, defaulting to
@@ -65,7 +65,7 @@ device: cuda
 
 `device: auto` selects the available hardware and retries a failed GPU task
 once on the server's CPU. This applies only to classified GPU errors and
-worker crashes after CUDA was selected. It never changes saved settings:
+worker crashes after a GPU was selected. It never changes saved settings:
 the next task or job tries the configured hardware again. An explicit `cuda`
 setting fails if unusable; `cpu` always uses the CPU. No retry prompts are shown.
 
@@ -96,9 +96,9 @@ needs an NVIDIA driver for the RTX 5090 and CUDA 12.8 plus the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 On the RTX 5090, use `local-whisper/precise` for the first GPU smoke test.
 
-The image includes both Whisper variants under `/opt/noscribe/models`
+The image includes both Cohere variants under `/opt/noscribe/models`
 (`precise/` and `fast/`). The build downloads them at fixed revisions and
-verifies each `model.bin` by SHA-256. It also checks the bundled Nemotron
+verifies each GGUF by SHA-256. It also checks the bundled Nemotron
 checkpoint at `/opt/noscribe/noScribe/plugins/local_nemotron/model`. If the
 checkout contains an LFS pointer, the build fails and asks you to run
 `git lfs pull`. Both plugins load from disk at runtime.
@@ -129,8 +129,8 @@ UID/GID 1000. The whole configuration directory is mounted read-only so the two
 plugin YAML files remain alongside `server.yml`. Make the directories
 traversable and the files readable by UID 1000. To require GPU inference, set
 `device: cuda` in both `plugin-settings/local-whisper.yml` and
-`plugin-settings/local-nemotron.yml`. For additional Whisper models, mount a
-directory of complete CTranslate2 model subdirectories read-only and set
+`plugin-settings/local-nemotron.yml`. For additional CrispASR models, mount a
+directory of complete CrispASR model subdirectories read-only and set
 `whisper_models_dir` to its absolute container path. This replaces the configured
 model list, so include any built-in variants you still want available.
 

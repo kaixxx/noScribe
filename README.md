@@ -1,4 +1,4 @@
-﻿# noScribe
+# noScribe
 ### Cutting Edge AI Technology for Automated Audio Transcription
 </br>
 
@@ -21,7 +21,7 @@
 - It runs **completely locally** on your computer, protecting the confidentiality of your interviews. No cloud, no worries
 - It can distinguish up to **eight speakers** per recording with [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) and understands around 60 languages (more or less, see below)
 - It includes a **nice editor** to review, verify and correct the resulting transcript
-- It is standing on the shoulders of giants: [Whisper from OpenAI](https://github.com/openai/whisper), [faster-whisper by Guillaume Klein](https://github.com/guillaumekln/faster-whisper) and [pyannote from Hervé Bredin](https://github.com/pyannote/pyannote-audio)
+- Local transcription uses [CrispASR](https://github.com/CrispStrobe/CrispASR) with Cohere Transcribe 2 Nano (fast) and 2B (precise). Choose **Whisper - more languages** to download OpenAI Whisper large-v3-turbo once. See [installation and model notes](docs/crispasr.md).
 
 </br>
 

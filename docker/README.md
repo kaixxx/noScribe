@@ -15,11 +15,9 @@ transcription clients use the proxy URL ending in `/v1`.
 See the [server image guide](../noScribe/server/README.md#docker-on-linux)
 for its build, configuration and deployment.
 
-Everything runs locally inside the container. The image contains the Whisper
-and the Nemotron diarization model, so nothing is downloaded at runtime and no audio leaves
-the machine. (Only the GUI mode contacts GitHub on start to look for a new
-noScribe release, as the desktop app does; `check_for_update` in `config.yml`
-turns that off.)
+The image includes both Cohere models, Silero VAD and Nemotron diarization.
+Local transcription works offline. Configured remote profiles can contact their
+servers. Set `check_for_update` to false in `config.yml` to disable the GUI update check.
 
 - CPU by default; an NVIDIA GPU variant is described under
   [GPU (CUDA)](#gpu-cuda-experimental)
@@ -36,13 +34,13 @@ Run this in the repository root:
 docker build -f docker/Dockerfile -t noscribe .
 ```
 
-The build downloads both Whisper models from Hugging Face, pinned to a fixed
+The build downloads both Cohere models from Hugging Face, pinned to a fixed
 revision and verified by SHA-256:
 
 | Model     | Source                                                |
 |-----------|-------------------------------------------------------|
-| `precise` | `dropbox-dash/faster-whisper-large-v3-turbo` (fp16), the default |
-| `fast`    | `mukowaty/faster-whisper-int8` (large-v3-turbo, int8) |
+| `precise` | `cstr/cohere-transcribe-2.0-GGUF` (Q5_K), the default |
+| `fast`    | `cstr/cohere-transcribe-2.0-nano-GGUF` (Q8_0) |
 
 Run `git lfs pull` before building to materialize the bundled Nemotron checkpoint.
 
@@ -67,7 +65,7 @@ docker run --rm -v "$PWD:/data" noscribe interview.mp3 interview.txt \
 
 ```bash
 docker run --rm noscribe --help         # all options
-docker run --rm noscribe --help-models  # installed Whisper models
+docker run --rm noscribe --help-models  # installed Cohere models
 ```
 
 `--no-gui` is added automatically.
@@ -99,7 +97,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" noscribe interview.mp
 ### Settings and additional models
 
 noScribe keeps its `config.yml` in `/config/noScribe`. Mount a volume there to
-keep settings between runs. Additional Whisper models in CTranslate2 format go
+keep settings between runs. Additional CrispASR models in GGUF or Whisper GGML format go
 into `/config/noScribe/whisper_models/<name>/` and can then be selected with
 `--model <name>`:
 
@@ -210,10 +208,10 @@ Use a full `X.Y.Z-rN[-flavor]` tag wherever reproducibility matters.
 
 | Flavor   | Content                                           | Status  |
 |----------|---------------------------------------------------|---------|
-| *(none)* | headless CLI, CPU, both Whisper models            | built   |
+| *(none)* | headless CLI, CPU, both Cohere models            | built   |
 | `gui`    | default plus noScribe Editor and GUI dependencies | experimental |
 | `cuda`   | NVIDIA GPU build (CUDA PyTorch wheels, own lock file) | experimental |
-| `slim`   | without Whisper models                            | idea    |
+| `slim`   | without Cohere models                            | idea    |
 
 Flavors are not combined (`-cuda-gui`) unless there is a concrete need; every
 combination multiplies the build matrix.
@@ -250,8 +248,7 @@ docker build -f docker/Dockerfile --build-arg TORCH_VARIANT=cu128 -t noscribe:cu
 
 Test both images, the CUDA one on a GPU, before committing the new lock
 files. Pins that must survive regeneration belong in `docker/constraints.txt`,
-each with its reason. At the moment that is `av<19`: PyAV 19 removed an
-argument that faster-whisper 1.2.1 still passes.
+each with its reason.
 
 ## Not to be confused with the root Dockerfile
 
