@@ -30,7 +30,8 @@
 
 ## Download, Installation, and Usage
 
-See the corresponding sections on my website: https://noscribe.de 
+See the [Download and Installation guide](https://noscribe.de/en/docs/download-installation/) (v0.8 installers on SWITCHdrive; Windows Standard/CUDA with 6 GB+ VRAM, macOS 14+ Apple Silicon / legacy Intel 0.6, Linux CPU/CUDA) and the rest of the documentation on [noscribe.de](https://noscribe.de).
+
 
 To run noScribe without its window in a Docker container (CPU or CUDA, for servers and batch jobs), see [docker/README.md](docker/README.md).
 
