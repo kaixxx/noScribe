@@ -13,42 +13,13 @@ ARG PYTHON_VERSION=3.12
 ARG DEBIAN_RELEASE=bookworm
 
 # ---------------------------------------------------------------------------
-# Stage 1: download the Whisper models (pinned revision + sha256)
+# Stage 1: download the Cohere and Silero models (pinned revision + sha256)
 # ---------------------------------------------------------------------------
 FROM python:${PYTHON_VERSION}-slim-${DEBIAN_RELEASE} AS models
 
-# "precise": faster-whisper large-v3-turbo (fp16). The repo moved from
-# mobiuslabsgmbh/ to dropbox-dash/ on Hugging Face; the old name redirects.
-ARG PRECISE_REPO=dropbox-dash/faster-whisper-large-v3-turbo
-ARG PRECISE_REV=0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf
-ARG PRECISE_SHA256=e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da
-# "fast": large-v3-turbo, int8 quantization
-ARG FAST_REPO=mukowaty/faster-whisper-int8
-ARG FAST_REV=db1cdb5990df067cf53670d86241330c7ea454cf
-ARG FAST_SUBDIR=faster-whisper-large-v3-turbo-int8
-ARG FAST_SHA256=2caaf13921eded3ac31420512b2a253941e3fdf95abcc71c2299a4c836e63862
-
-RUN apt-get update \
- && apt-get install -y --no-install-recommends curl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-
-RUN set -eu; \
-    files="config.json model.bin preprocessor_config.json tokenizer.json vocabulary.json"; \
-    fetch() { \
-      dest="$1"; base="$2"; sha="$3"; \
-      mkdir -p "$dest"; \
-      for f in $files; do \
-        curl -fsSL --retry 5 --retry-delay 5 -o "$dest/$f" "$base/$f"; \
-      done; \
-      echo "$sha  $dest/model.bin" | sha256sum -c -; \
-    }; \
-    fetch /models/precise "https://huggingface.co/${PRECISE_REPO}/resolve/${PRECISE_REV}" "${PRECISE_SHA256}"; \
-    fetch /models/fast "https://huggingface.co/${FAST_REPO}/resolve/${FAST_REV}/${FAST_SUBDIR}" "${FAST_SHA256}"
-
-# Keep the model descriptions and MIT license with the downloaded weights.
-# Copy them after downloading so documentation edits preserve the model cache.
-COPY models/precise/NOSCRIBE_README.txt /models/precise/NOSCRIBE_README.txt
-COPY models/fast/NOSCRIBE_README.txt /models/fast/NOSCRIBE_README.txt
+COPY noScribe/asr_assets.py /noScribe/asr_assets.py
+RUN python /noScribe/asr_assets.py
+COPY models/ /models/
 
 # ---------------------------------------------------------------------------
 # Stage 2: system packages and Python dependencies
@@ -99,10 +70,13 @@ RUN set -eu; cd /tmp/pip; \
     pip install --index-url "https://download.pytorch.org/whl/${TORCH_VARIANT}" --extra-index-url https://pypi.org/simple -c constraints.txt \
         "torch==${TORCH_VERSION}"; \
     grep -viE '^[[:space:]]*(pyinstaller|fastapi|python-multipart|uvicorn)([<>=!~[:space:]]|$)' requirements.txt > requirements-docker.txt; \
+    if [ "${TORCH_VARIANT}" = cu128 ]; then \
+      pip install --no-deps "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.60/crispasr-0.8.60%2Bcuda-py3-none-manylinux_2_35_x86_64.whl#sha256=8ac3d37c928c786b0705bd312ca61c2c23d8ca02c1a416beae9d3f126100d0f2"; \
+    fi; \
     pip install -r requirements-docker.txt -c constraints.txt; \
     if [ "${USE_LOCK}" = 1 ]; then \
       normalize() { tr -d '\r' | awk -F '==' '!/^#/ && NF == 2 {gsub(/[-_.]+/,"-",$1); print tolower($1) "==" $2}' | LC_ALL=C sort; }; \
-      pip freeze --all | grep -v '^pip==' | normalize > installed.txt; \
+      pip list --format=freeze | grep -v '^pip==' | normalize > installed.txt; \
       normalize < "$lock" | diff -u - installed.txt \
         || { echo "ERROR: installed packages differ from docker/$lock; run docker/update-lock.sh ${TORCH_VARIANT}" >&2; exit 1; }; \
     fi; \
@@ -145,7 +119,7 @@ FROM runtime AS server
 
 ARG TORCH_VARIANT
 ARG USE_LOCK
-# CTranslate2 loads CUDA wheel libraries independently of PyTorch.
+# Native CUDA libraries must be discoverable without importing PyTorch.
 RUN set -eu; \
     [ "$TORCH_VARIANT" = cu128 ] && [ "$USE_LOCK" = 1 ] \
       || { echo "ERROR: the server target requires TORCH_VARIANT=cu128 and USE_LOCK=1" >&2; exit 1; }; \

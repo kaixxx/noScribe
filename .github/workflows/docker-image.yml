@@ -84,7 +84,7 @@ jobs:
             type=sha,prefix=sha-,format=short,enable=${{ github.event_name == 'workflow_dispatch' }}
           labels: |
             org.opencontainers.image.title=noScribe
-            org.opencontainers.image.description=noScribe transcription on the command line (CPU, Whisper models included)
+            org.opencontainers.image.description=noScribe transcription on the command line (CPU, Cohere models included)
 
       - name: Build image
         uses: docker/build-push-action@v7

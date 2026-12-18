@@ -8,7 +8,7 @@ av
 cpufeature
 customtkinter
 CTkToolTip
-crispasr==0.8.60
+crispasr @ https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.60/crispasr-0.8.60%2Bcuda-py3-none-win_amd64.whl#sha256=5996a412afb0b06809992eff4b0198f1bc3baa9ff241c19f6fb10b72dd1d9c4d
 psutil
 fastapi>=0.115,<1
 python-multipart>=0.0.34,<1

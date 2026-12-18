@@ -14,15 +14,19 @@ binaries = []
 # noScribe.main is reached through the package's lazy __getattr__, which
 # PyInstaller's static analysis cannot follow -- declare it explicitly.
 hiddenimports = ['PIL._tkinter_finder', 'noScribe.main']
-datas += collect_data_files('faster_whisper')
+
 datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_whisper/backend.json'])
 
-datas.append(('/noScribe/models/precise', 'models/precise/'))
-datas.append(('/noScribe/models/fast', 'models/fast/'))
 
 
 sys.path.insert(0, '/noScribe')
 from noScribe.plugins.local_nemotron.assets import verify_model
+from noScribe.asr_assets import bundle_files
+from PyInstaller.utils.hooks import collect_dynamic_libs
+
+datas += list(bundle_files())
+datas += collect_data_files('crispasr')
+binaries += collect_dynamic_libs('crispasr')
 
 datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
 hiddenimports.append('librosa')  # its PyInstaller hook collects the lazy modules

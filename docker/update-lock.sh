@@ -22,7 +22,7 @@ docker build -f docker/Dockerfile --target deps --build-arg USE_LOCK=0 \
 # Full set of Python packages in the tested image (pip freeze). The Dockerfile
 # uses it as a constraints file and fails the build if the result differs.
 HEADER
-  docker run --rm "noscribe:relock-$variant" pip freeze --all | tr -d '\r' | grep -v '^pip=='
+  docker run --rm "noscribe:relock-$variant" pip list --format=freeze | tr -d '\r' | grep -v '^pip=='
 } > "$lock.tmp"
 mv "$lock.tmp" "$lock"
 

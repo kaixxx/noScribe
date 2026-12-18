@@ -13,23 +13,17 @@ binaries = []
 # noScribe.main is reached through the package's lazy __getattr__, which
 # PyInstaller's static analysis cannot follow -- declare it explicitly.
 hiddenimports = ['PIL._tkinter_finder', 'noScribe.main']
-datas += collect_data_files('faster_whisper')
+
 datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_whisper/backend.json'])
-
-# Add model files to `datas` if available. This way, it is possible to test the
-# pyinstaller in the CI without downloading the big models all the time.
-if (Path("./models") / "precise" / "model.bin").exists():
-    datas.append(('../models/precise', 'models/precise/'))
-    datas.append(('../models/fast', 'models/fast/'))
-else:
-    # Add a models dir with an empty file to the bundle to avoid errors in
-    # noScribe. Adding empty dirs doesn't work with pyinstaller.
-    (Path("./models") / "empty").touch()
-    datas.append(('../models/empty', 'models/empty'))
-
 
 sys.path.insert(0, str(Path(SPECPATH).parent))
 from noScribe.plugins.local_nemotron.assets import verify_model
+from noScribe.asr_assets import bundle_files
+from PyInstaller.utils.hooks import collect_dynamic_libs
+
+datas += list(bundle_files())
+datas += collect_data_files('crispasr')
+binaries += collect_dynamic_libs('crispasr')
 
 datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
 hiddenimports.append('librosa')  # its PyInstaller hook collects the lazy modules

@@ -16,8 +16,13 @@ generate_linux_binary.sh
 environments
 !environments/requirements_linux.txt
 
-# Whisper weights are downloaded during the build; include only their notices.
+# ASR weights are downloaded during the build; include only their notices.
 models/**
+!models/LICENSE-Apache-2.0.txt
+!models/vad/
+models/vad/**
+!models/vad/LICENSE
+!models/vad/NOSCRIBE_README.txt
 !models/precise/
 !models/fast/
 models/precise/**

@@ -20,8 +20,6 @@ noScribe_binaries = []
 noScribe_hiddenimports = ['noScribe.main']
 
 noScribe_datas += [
-('../models/precise/', './models/precise/'), 
-('../models/fast/', './models/fast/'), 
 ('../noScribeEdit/', './noScribeEdit/'), 
 ('../trans/', './trans/'), 
 ('../img/graphic_sw.png', 'img/'), 
@@ -33,10 +31,16 @@ noScribe_datas += [
 noScribe_datas += collect_data_files('customtkinter')
 noScribe_datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_whisper/backend.json'])
 noScribe_datas += copy_metadata('AdvancedHTMLParser')
-noScribe_datas += collect_data_files('faster_whisper')
+
 
 sys.path.insert(0, project_root)
 from noScribe.plugins.local_nemotron.assets import verify_model
+from noScribe.asr_assets import bundle_files
+from PyInstaller.utils.hooks import collect_dynamic_libs
+
+noScribe_datas += list(bundle_files())
+noScribe_datas += collect_data_files('crispasr')
+noScribe_binaries += collect_dynamic_libs('crispasr')
 
 noScribe_datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
 noScribe_hiddenimports.append('librosa')  # its PyInstaller hook collects the lazy modules

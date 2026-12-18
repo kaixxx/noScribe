@@ -8,17 +8,23 @@ from PyInstaller.utils.hooks import collect_submodules
 sys.path.insert(0, SPECPATH)
 from collect_licenses import collect_license_files
 
-datas = [('../img/graphic_sw.png', 'img'), ('../LICENSE.txt', '.'), ('../models/precise', 'models/precise/'), ('../models/fast', 'models/fast/'), ('../prompts/prompt.yml', 'prompts'), ('../prompts/prompt_nd.yml', 'prompts/'), ('../README.md', '.'), ('../trans', 'trans/')]
+datas = [('../img/graphic_sw.png', 'img'), ('../LICENSE.txt', '.'), ('../prompts/prompt.yml', 'prompts'), ('../prompts/prompt_nd.yml', 'prompts/'), ('../README.md', '.'), ('../trans', 'trans/')]
 binaries = []
 # noScribe.main is reached through the package's lazy __getattr__, which
 # PyInstaller's static analysis cannot follow -- declare it explicitly.
 hiddenimports = ['noScribe.main']
-datas += collect_data_files('faster_whisper')
+
 datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_whisper/backend.json'])
 
 
 sys.path.insert(0, str(Path(SPECPATH).parent))
 from noScribe.plugins.local_nemotron.assets import verify_model
+from noScribe.asr_assets import bundle_files
+from PyInstaller.utils.hooks import collect_dynamic_libs
+
+datas += list(bundle_files())
+datas += collect_data_files('crispasr')
+binaries += collect_dynamic_libs('crispasr')
 
 datas.append((str(verify_model()), 'noScribe/plugins/local_nemotron/model'))
 hiddenimports.append('librosa')  # its PyInstaller hook collects the lazy modules
