@@ -21,7 +21,7 @@ from noScribe.inference import (
 def app(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "config_dir", str(tmp_path))
     monkeypatch.setattr(m, "config", {})
-    monkeypatch.setattr(m, "get_speech_timestamps", lambda *args: [])
+    monkeypatch.setattr(m, "pause_boundaries", lambda *args: (3, []))
     messages = yaml.safe_load(
         (Path(m.__file__).parent.parent / "trans/noScribe.en.yml").read_text(encoding="utf-8")
     )["en"]

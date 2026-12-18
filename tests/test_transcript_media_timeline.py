@@ -30,7 +30,6 @@ def test_transcript_uses_actual_converted_media_position(
     monkeypatch.setattr(m, "config_dir", str(tmp_path))
     monkeypatch.setattr(m, "config", {})
     # Exercise conversion and the real transcript writers, without loading models.
-    monkeypatch.setattr(m, "get_speech_timestamps", lambda *args: [])
     output = tmp_path / f"transcript.{suffix}"
     job = m.create_transcription_job(
         audio_file=str(delayed_audio_video), transcript_file=str(output),
@@ -38,21 +37,21 @@ def test_transcript_uses_actual_converted_media_position(
         timestamps=True, pause=1, cli_mode=True,
     )
     logs = []
-    decode_audio = m.decode_audio
+    import crispasr
     pause_audio = transport if remote_diarization or detection == "none" else None
     expected_audio_files = {f"tmp_audio{pause_audio or '.wav'}"}
     if transport:
         expected_audio_files.add(f"tmp_audio{transport}")
     pause_inputs = []
 
-    def decode_pause_audio(path, *, sampling_rate):
+    def decode_pause_audio(path, threshold, cancelled):
         source = Path(path)
         assert source.suffix == (pause_audio or ".wav")
         assert {file.name for file in source.parent.iterdir()} == expected_audio_files
-        samples = decode_audio(path, sampling_rate=sampling_rate)
-        assert len(samples) / sampling_rate == pytest.approx(4, abs=0.05)
+        samples = crispasr.load_audio(str(path)).samples
+        assert len(samples) / 16000 == pytest.approx(4, abs=0.05)
         pause_inputs.append(source)
-        return samples
+        return len(samples) / 16000, []
 
     def stream(path, job, on_segment, diarization=None, on_reset=None):
         assert Path(path).suffix == (transport or ".wav")
@@ -65,7 +64,7 @@ def test_transcript_uses_actual_converted_media_position(
         return [DiarizationSegment(1000, 1500, "SPEAKER_00")]
 
     app = m.HeadlessApp()
-    monkeypatch.setattr(m, "decode_audio", decode_pause_audio)
+    monkeypatch.setattr(m, "pause_boundaries", decode_pause_audio)
     monkeypatch.setattr(app, "set_progress", lambda *args: None)
     monkeypatch.setattr(app, "update_queue_table", lambda: None)
     monkeypatch.setattr(app, "log", lambda *args, **kwargs: None)

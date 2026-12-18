@@ -206,8 +206,8 @@ def test_local_backend_translates_worker_stream(monkeypatch):
     assert worker_args["model_path"] == "models/model"
     assert worker_args["cpu_threads"] == 8
     assert worker_args["vad_threshold"] == 0.42
-    assert worker_args["word_timestamps"] is True
-    assert worker_args["local_files_only"] is True
+    assert "compute_type" not in worker_args
+    assert "beam_size" not in worker_args  # model-specific policy in the child
     assert "locale" not in worker_args
     assert context.process.closed
     assert context.queue.closed

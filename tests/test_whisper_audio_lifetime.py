@@ -1,79 +1,94 @@
-"""Keep language-detection audio out of transcription's peak memory usage."""
-from queue import Queue
+"""Long-form audio and alignment invariants shared by desktop and server."""
 from types import SimpleNamespace
-import weakref
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
+import soundfile as sf
 
-from noScribe.whisper_mp_worker import whisper_proc_entrypoint
+from noScribe.asr_assets import Asset, BUNDLED
+from noScribe.asr_runtime import RATE, configure, segments, windows, select_device
 
 
-@pytest.mark.parametrize(
-    "language_name, language_code, is_multilingual, expected_language, expected_decodes",
-    [
-        ("Auto", None, True, "de", 1),
-        ("German", "de", True, "de", 0),
-        ("Multilingual", None, True, None, 0),
-        ("Auto", None, False, "en", 0),
-    ],
-)
-def test_audio_released_before_transcription(
-    monkeypatch, tmp_path, language_name, language_code, is_multilingual,
-    expected_language, expected_decodes,
-):
-    audio_path = tmp_path / "audio.wav"
-    audio_path.touch()
-    decoded = []
-    transcriptions = []
+def test_windows_cover_source_exactly_once(tmp_path):
+    path = tmp_path / "long.wav"
+    samples = np.random.default_rng(42).standard_normal(RATE * 23).astype("float32")
+    sf.write(path, samples, RATE, subtype="FLOAT")
+    cursor = 0
+    with sf.SoundFile(path) as source:
+        for offset, chunk in windows(source, 10):
+            assert offset == pytest.approx(cursor / RATE)
+            assert len(chunk) <= 10 * RATE
+            np.testing.assert_array_equal(chunk, samples[cursor:cursor + len(chunk)])
+            cursor += len(chunk)
+    assert cursor == len(samples)
 
-    def decode(path, sampling_rate):
-        assert path == str(audio_path)
-        assert sampling_rate == 16000
-        audio = np.zeros(16000, dtype=np.float32)
-        decoded.append(weakref.ref(audio))
-        return audio
 
-    class Model:
-        model = SimpleNamespace(is_multilingual=is_multilingual)
-        feature_extractor = SimpleNamespace(sampling_rate=16000)
+@pytest.mark.parametrize("name,beam", [("fast", 1), ("precise", 5)])
+@pytest.mark.parametrize("mode", ["verbatim", "clean"])
+def test_cohere_policy(tmp_path, name, beam, mode):
+    model = Mock(backend="cohere_v2")
+    configure(model, tmp_path / BUNDLED[name].filename,
+              dict(language="de", include_disfluencies=mode == "verbatim"))
+    model.set_transcript_mode.assert_called_once_with(mode)
+    model.set_beam_size.assert_called_once_with(beam)
+    model.set_word_timestamps.assert_called_once_with(True)
+    model.set_hotwords.assert_not_called()
 
-        def detect_language(self, audio, **kwargs):
-            assert audio is decoded[-1]()
-            return "de", 0.99, []
 
-        def transcribe(self, path, **kwargs):
-            assert path == str(audio_path)
-            assert all(ref() is None for ref in decoded)
-            assert kwargs["language"] == expected_language
-            assert kwargs["multilingual"] == (language_name == "Multilingual")
-            transcriptions.append(path)
-            return iter([]), SimpleNamespace(duration=1.0, language=expected_language)
+def test_language_guard(tmp_path):
+    with pytest.raises(ValueError, match="Whisper"):
+        configure(Mock(backend="cohere_v2"), tmp_path, dict(language="uk"))
 
-    monkeypatch.setattr("faster_whisper.WhisperModel", lambda *a, **kw: Model())
-    monkeypatch.setattr("faster_whisper.audio.decode_audio", decode)
+
+def test_repetitions_offsets_and_sentence_boundaries():
+    text = "Ja, ja, ähm. Wirklich?"
+    words = [SimpleNamespace(text=t, start=i, end=i + 0.5) for i, t in enumerate(text.split())]
+    parts = list(segments(text, words, 35, "de"))
+    assert [part["text"] for part in parts] == ["Ja, ja, ähm.", " Wirklich?"]
+    result = [word for part in parts for word in part["words"]]
+    assert "".join(w["word"] for w in result) == text
+    assert all(w["prob"] is None for w in result)
+    assert parts[0]["start"] == 35 and parts[-1]["end"] == 38.5
+
+
+@pytest.mark.parametrize("words", [[], [SimpleNamespace(text="Hi", start=None, end=None)]])
+def test_missing_alignment_is_not_fabricated(words):
+    with pytest.raises(ValueError):
+        list(segments("Hi", words, 0, "en"))
+
+
+def test_invalid_download_leaves_no_model(tmp_path, monkeypatch):
+    from io import BytesIO
+    monkeypatch.setattr("noScribe.asr_assets.urlopen", lambda *a, **k: BytesIO(b"bad"))
+    with pytest.raises(ValueError, match="SHA-256"):
+        Asset("repo", "rev", "model.gguf", "bad").install(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_device_policy(monkeypatch):
+    monkeypatch.setattr("noScribe.asr_runtime.devices", lambda _: [("vulkan", 2**30)])
+    assert select_device(None, "auto", 2**28, print) == "vulkan"
+    assert select_device(None, "cpu", 2**28, print) == "cpu"
+    assert select_device(None, "auto", 2**31, print) == "cpu"
+
+@pytest.mark.parametrize("backend,ok", [("cohere_v2", False), ("dolphin", True)])
+def test_only_custom_models_can_use_segment_times(monkeypatch, tmp_path, backend, ok):
+    from queue import Queue
+    from noScribe.whisper_mp_worker import whisper_proc_entrypoint
+
+    path = tmp_path / "test.wav"
+    sf.write(path, np.zeros(2 * RATE), RATE)
+    model = Mock(backend=backend)
+    model.transcribe.return_value = [SimpleNamespace(text="Hello.", start=0.1, end=1.5, words=[])]
+    session = Mock(return_value=model)
+    monkeypatch.setattr("crispasr.Session", session)
     messages = Queue()
-    whisper_proc_entrypoint(
-        {
-            "audio_path": str(audio_path),
-            "model_path": str(tmp_path),
-            "device": "cpu",
-            "language": (
-                language_code if language_name not in ("Auto", "Multilingual") else None
-            ),
-            "multilingual": language_name == "Multilingual",
-        },
-        messages,
-    )
-    all_messages = list(messages.queue)
-    results = [msg for msg in all_messages if msg["type"] == "result"]
-    statuses = [msg for msg in all_messages if msg["type"] == "status"]
-    assert len(results) == 1
-    assert results[0]["ok"], results[0]
-    assert results[0]["info"]["duration"] == 1.0
-    assert len(decoded) == expected_decodes
-    assert transcriptions == [str(audio_path)]
-    status_ids = [status["message_id"] for status in statuses]
-    assert "vad" in status_ids
-    assert "start_transcription" in status_ids
-    assert ("language_detect" in status_ids) == (expected_decodes == 1)
+    whisper_proc_entrypoint(dict(device="cpu", model_path=path, audio_path=str(path)), messages)
+    session.assert_called_once()
+    model.close.assert_called_once()
+    assert messages.queue[-1]["ok"] is ok
+    if ok:
+        assert [m["segment"] for m in messages.queue if m["type"] == "segment"] == [
+            dict(text="Hello.", start=0.1, end=1.5, words=[])]
+        assert any("less precise" in m.get("msg", "") for m in messages.queue)

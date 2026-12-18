@@ -183,3 +183,23 @@ def test_no_precise_model_uses_first_available_or_none(app):
     app.transcription_model_options.clear()
     app.transcription_model_labels.clear()
     assert main._model_selection_label(app, None) is None
+
+def test_language_menu_follows_model(app):
+    app.option_menu_language = Menu("Ukrainian")
+    app.transcription_model_options["fast"] = SimpleNamespace(engine="cohere_v2")
+    main._sync_languages(app)
+    assert app.option_menu_language.get() == "Auto"
+    assert {main.languages[k] for k in app.option_menu_language.values} == {
+        "auto", "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
+    app.option_menu_whisper_model.set("precise")
+    app.transcription_model_options["precise"] = SimpleNamespace(engine="whisper")
+    main._sync_languages(app)
+    assert app.option_menu_language.values == list(main.languages)
+
+
+def test_declining_whisper_download_preserves_selection(app, monkeypatch):
+    monkeypatch.setattr(main.tk.messagebox, "askyesno", lambda **kwargs: False)
+    assert main.WHISPER_LABEL in main._model_menu_values(app)
+    main.App.install_whisper(app)
+    assert not app._worker_threads
+    assert app.option_menu_whisper_model.get() == "fast"

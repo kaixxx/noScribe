@@ -221,14 +221,15 @@ def test_processor_rejects_unknown_options(tmp_path):
         )
 
 
-def test_model_discovery_ignores_incomplete_directories(tmp_path):
+def test_model_discovery_ignores_incomplete_directories(tmp_path, monkeypatch):
+    monkeypatch.setattr("crispasr.detect_backend_from_gguf", lambda path: "cohere_v2")
     complete = tmp_path / "precise"
     complete.mkdir()
-    (complete / "model.bin").write_bytes(b"model")
+    (complete / "cohere-transcribe-2-q5_k.gguf").write_bytes(b"model")
     (tmp_path / "incomplete").mkdir()
 
     assert discover_whisper_models(tmp_path) == {
-        "precise": str(complete.resolve())
+        "precise": str((complete / "cohere-transcribe-2-q5_k.gguf").resolve())
     }
 
 
@@ -277,7 +278,6 @@ def test_server_workers_use_plugin_defaults_without_settings_files(tmp_path):
 
     model = tmp_path / "precise"
     model.mkdir()
-    (model / "model.bin").write_bytes(b"model")
     registry = create_server_registry(ServerConfig(
         whisper_models_dir=tmp_path,
         runtime_dir=tmp_path / "runtime",

@@ -215,15 +215,6 @@ def _run_main_import(
         }}, check_attr="CTkScalingBaseClass")
         _stub_if_missing("i18n", {{"t": lambda k, **kw: k}})
         _stub_if_missing("cpufeature", {{"CPUFeature": {{"num_physical_cores": 4}}}})
-        _stub_if_missing("faster_whisper", {{}})
-        _stub_if_missing(
-            "faster_whisper.audio",
-            {{"decode_audio": lambda *a, **kw: None}},
-        )
-        _stub_if_missing("faster_whisper.vad", {{
-            "VadOptions": object,
-            "get_speech_timestamps": lambda *a, **kw: [],
-        }})
         _stub_if_missing("PIL", {{"Image": object}}, check_attr="Image")
         _stub_if_missing("av", {{"open": None}}, check_attr="open")
 

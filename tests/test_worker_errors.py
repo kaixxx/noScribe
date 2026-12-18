@@ -62,7 +62,7 @@ def test_chained_error_retains_trace_and_classification():
 
 
 @pytest.mark.parametrize('worker_module, failing_import', [
-    ('whisper_mp_worker', 'faster_whisper'), ('pyannote_mp_worker', 'torch'),
+    ('whisper_mp_worker', 'crispasr'), ('pyannote_mp_worker', 'torch'),
 ])
 def test_workers_report_import_errors_before_device_selection(monkeypatch, worker_module, failing_import):
     from noScribe import whisper_mp_worker
@@ -90,30 +90,32 @@ def test_workers_report_import_errors_before_device_selection(monkeypatch, worke
 
 @pytest.mark.parametrize('failed_stage', ['model_loading', 'transcription'])
 def test_whisper_reports_selected_device_and_inference_failures(monkeypatch, tmp_path, failed_stage):
-    import torch
+    import soundfile
+    import numpy as np
     from noScribe.whisper_mp_worker import whisper_proc_entrypoint
 
-    monkeypatch.setattr('noScribe.whisper_mp_worker.platform.system', lambda: 'Windows')
-    monkeypatch.setattr(torch.cuda, 'is_available', lambda: True)
-    monkeypatch.setattr(torch.cuda, 'device_count', lambda: 1)
+    monkeypatch.setattr('noScribe.asr_runtime.devices', lambda _: [('cuda', 2**32)])
 
     class Model:
-        model = SimpleNamespace(device='cuda', is_multilingual=True)
+        backend = 'test'
 
         def __init__(self, *args, **kwargs):
-            assert kwargs['device'] == 'cuda'
+            assert kwargs['use_gpu']
             if failed_stage == 'model_loading':
                 raise RuntimeError('CUDA out of memory')
 
-        def transcribe(self, *args, **kwargs):
-            def segments():
-                yield SimpleNamespace(start=0, end=1, text='First segment')
-                raise RuntimeError('CUDA error: launch failed')
-            return segments(), SimpleNamespace(duration=2)
+        def set_word_timestamps(self, enabled):
+            assert enabled
 
-    monkeypatch.setattr('faster_whisper.WhisperModel', Model)
+        def close(self):
+            pass
+
+        def transcribe(self, *args, **kwargs):
+            raise RuntimeError('CUDA error: launch failed')
+
+    monkeypatch.setattr('crispasr.Session', Model)
     audio = tmp_path / 'audio.wav'
-    audio.touch()
+    soundfile.write(audio, np.zeros(32000), 16000)
     messages = Queue()
     whisper_proc_entrypoint({
         'device': 'auto', 'model_path': str(tmp_path),
@@ -124,8 +126,6 @@ def test_whisper_reports_selected_device_and_inference_failures(monkeypatch, tmp
     assert result['device'] == 'cuda'
     assert result['stage'] == failed_stage
     assert WorkerError(result).allows_cpu_retry
-    if failed_stage == 'transcription':
-        assert any(msg['type'] == 'segment' for msg in messages.queue)
 
 
 @pytest.mark.parametrize('component', ['whisper', 'pyannote'])
