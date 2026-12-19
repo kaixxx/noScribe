@@ -43,7 +43,7 @@ instead. No separate server requirements installation is needed.
 Fetch the bundled Nemotron checkpoint with `git lfs pull` when preparing the source checkout. The server loads it from the plugin directory offline.
 
 Run `python -m noScribe.asr_assets` to install the verified Cohere and Silero files.
-The historical `whisper_models_dir` now accepts CrispASR GGUF and Whisper GGML files. Worker settings belong to the server administrator and are
+The historical `whisper_models_dir` accepts CrispASR GGUF and Whisper GGML files as well as [local faster-whisper directories](../../docs/crispasr.md#custom-faster-whisper-models). Worker settings belong to the server administrator and are
 not taken from the desktop configuration or remote job options.
 
 Each plugin reads its own YAML file from `plugin_settings_dir`, defaulting to
@@ -129,8 +129,8 @@ UID/GID 1000. The whole configuration directory is mounted read-only so the two
 plugin YAML files remain alongside `server.yml`. Make the directories
 traversable and the files readable by UID 1000. To require GPU inference, set
 `device: cuda` in both `plugin-settings/local-whisper.yml` and
-`plugin-settings/local-nemotron.yml`. For additional CrispASR models, mount a
-directory of complete CrispASR model subdirectories read-only and set
+`plugin-settings/local-nemotron.yml`. For additional ASR models, mount a
+directory of complete model subdirectories read-only and set
 `whisper_models_dir` to its absolute container path. This replaces the configured
 model list, so include any built-in variants you still want available.
 

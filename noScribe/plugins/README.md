@@ -72,7 +72,7 @@ And `local-nemotron.yml`:
 device: cuda
 ```
 
-CrispASR accepts `auto`, `cpu`, `cuda`, `metal` and `vulkan`. Nemotron accepts `auto`, `cpu`, `cuda` and `mps`.
+CrispASR accepts `auto`, `cpu`, `cuda`, `metal` and `vulkan`. Custom faster-whisper models use CPU or CUDA. Metal and Vulkan settings select CPU with a log message. Nemotron accepts `auto`, `cpu`, `cuda` and `mps`.
 `auto` retains automatic device selection and permits one CPU retry for a
 classified GPU failure or a native worker crash after a GPU was selected.
 Desktop and server retries apply only to the current task, without prompts or
@@ -196,7 +196,7 @@ or external plugin may instead advertise models from several engines.
 - `remote`: a configuration package using a driver bundled with noScribe.
   The bundled `noscribe-http-v1` driver is implemented in `remote_http/`.
 
-CrispASR and Nemotron use `builtin`, so they share the
+CrispASR, faster-whisper and Nemotron use `builtin`, so they share the
 same PyInstaller runtime and dependencies. The execution type is packaging
 metadata; all plugins are exposed through the same registry interface.
 
@@ -326,7 +326,7 @@ iteration and indexing for segment-only consumers. `None` means no diarization
 was performed; an empty result means it ran and found no segments. Desktop and
 server workflows pass the complete result as `TranscriptionRequest.diarization`
 to subsequent transcription. Workers may ignore this context. The built-in
-CrispASR adapter forwards it without changing ASR inference.
+local ASR adapter forwards it without changing ASR inference.
 
 All timestamps refer to the supplied audio excerpt, without the desktop's
 transcript offset. Diarization uses milliseconds internally and in local worker

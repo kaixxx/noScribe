@@ -21,7 +21,7 @@
 - It runs **completely locally** on your computer, protecting the confidentiality of your interviews. No cloud, no worries
 - It can distinguish up to **eight speakers** per recording with [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) and understands around 60 languages (more or less, see below)
 - It includes a **nice editor** to review, verify and correct the resulting transcript
-- Local transcription uses [CrispASR](https://github.com/CrispStrobe/CrispASR) with Cohere Transcribe 2 Nano (fast) and 2B (precise). Choose **Whisper - more languages** to download OpenAI Whisper large-v3-turbo once. See [installation and model notes](docs/crispasr.md).
+- Local transcription uses [CrispASR](https://github.com/CrispStrobe/CrispASR) with Cohere Transcribe 2 Nano (fast) and 2B (precise). Choose **Whisper - more languages** to download OpenAI Whisper large-v3-turbo once. Existing self-contained faster-whisper model directories are supported automatically. See [installation and model notes](docs/crispasr.md).
 
 </br>
 

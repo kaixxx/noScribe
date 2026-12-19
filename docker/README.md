@@ -97,7 +97,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" noscribe interview.mp
 ### Settings and additional models
 
 noScribe keeps its `config.yml` in `/config/noScribe`. Mount a volume there to
-keep settings between runs. Additional CrispASR models in GGUF or Whisper GGML format go
+keep settings between runs. Additional CrispASR files (GGUF or Whisper GGML) and complete faster-whisper models go
 into `/config/noScribe/whisper_models/<name>/` and can then be selected with
 `--model <name>`:
 

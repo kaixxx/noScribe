@@ -37,15 +37,46 @@ Build with `python -m PyInstaller pyinstaller/noScribe_win.spec` or the correspo
 
 The desktop asks before downloading Whisper (1.63 GB) on explicit selection. Only a verified file becomes visible under the user configuration directory's `whisper_models` folder. CLI and server never initiate that download. For an offline install, copy the verified file into that folder or the server model directory. Use `--help-models` for the installed IDs. The historical plugin ID `local-whisper`, settings and server IDs such as `local-whisper/precise` remain stable. Local ASR reads disk only. Selecting an existing remote server still uploads audio to that server.
 
-Put additional GGUF files or Whisper GGML binaries directly in the model directory or one primary model per named subdirectory and restart. Registry discovery checks the installed CrispASR build and model metadata. Keep required companions together. Metadata alone cannot validate all tensor shapes or companion files. Only install trusted weights. Older faster-whisper models need compatible replacements. A custom model without usable words falls back to native segment times with a log message. Those times may cover a whole 30-second input. In that case fine speaker assignment, pauses and editor anchors lose precision. Missing segment times fail the job.
+Put additional GGUF files or Whisper GGML binaries directly in the model directory or one primary model per named subdirectory and restart. Registry discovery checks the installed CrispASR build and model metadata. Keep required companions together. Metadata alone cannot validate all tensor shapes or companion files. Only install trusted weights. A custom model without usable words falls back to native segment times with a log message. Those times may cover a whole 30-second input. In that case fine speaker assignment, pauses and editor anchors lose precision. Missing segment times fail the job.
+
+## Custom faster-whisper models
+
+Keep each self-contained CTranslate2 Whisper model in its own folder under
+`whisper_models` (server setting `whisper_models_dir`). The directory name is
+the model ID, e.g. `whisper_models/Interview DE/model.bin` becomes
+`local-whisper:Interview DE` on desktop and `local-whisper/Interview DE` on the server.
+Restart after copying. Run `python -m noScribe --help-models` to check discovery.
+
+Keep the full export, including `config.json`, `tokenizer.json`, `vocabulary.json`
+(or legacy `vocabulary.txt`) and any `preprocessor_config.json`. Discovery checks
+the WhisperSpec header and required files. A missing tokenizer would trigger
+a network lookup in faster-whisper, so incomplete folders are ignored. Use a
+separate folder per model. The bundled names `fast`, `precise`, `vad` and the
+official Whisper label are reserved. Give any old copies distinct names.
+
+The application includes faster-whisper 1.2.1, CTranslate2 and the VAD runtime,
+without additional Whisper weights. Keep PyAV below 19 for this decoder.
+The parent dispatches local directories to `faster_whisper_mp_worker` and files
+to `crispasr_mp_worker`. Both use the same job, cancellation and event protocol.
+The compatibility worker keeps beam size 5, Whisper hotwords, Silero VAD,
+word probabilities and automatic compute type. Device `auto` checks CUDA
+through CTranslate2. Metal and Vulkan settings use CPU for these models and
+log the choice. GPU support depends on the CTranslate2 build and installed runtime.
+
+To test a German-capable local model, set `NOSCRIBE_TEST_CT2` to its absolute
+folder path and run `python -m pytest tests/test_faster_whisper_compat.py -q`.
 
 ## Runtime and trade-offs
 
-* `LocalInferenceBackend` spawns the same worker on desktop and server. One model instance serves the job. Cancellation terminates the child. Queue states, progress, segment dictionaries and structured failures use the existing protocol. The worker reports available RAM and queries GGML devices and free GPU memory. `device: auto` permits one CPU retry through the existing job logic. Use `cpu` for a hard opt-out, or `cuda`, `vulkan` or `metal` for a specific build in `plugin-settings/local-whisper.yml`. Free VRAM is an estimate, especially on integrated graphics.
+* `LocalInferenceBackend` uses the same model-based dispatch on desktop and server. One model instance serves the job. Cancellation terminates the child. Queue states, progress, segment dictionaries and structured failures use the existing protocol. The worker reports available RAM and queries GGML devices and free GPU memory. `device: auto` permits one CPU retry through the existing job logic. Use `cpu` for a hard opt-out, or `cuda`, `vulkan` or `metal` for a specific build in `plugin-settings/local-whisper.yml`. Free VRAM is an estimate, especially on integrated graphics.
 * [Cohere](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) accept Auto or ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi and zh. Auto supplies no reliable detected language code through this API. Disfluencies selects verbatim or clean. Only Whisper uses the YAML prompts, via the Whisper-specific CrispASR binding. Multilingual Whisper re-detects language per window.
 * The Session API runs Cohere's own quiet-point splitting (up to 35 seconds) and CTC/word-boundary alignment. A separate outer read limits ASR memory to windows of at most 180 seconds, cutting at a low-energy point in the final five seconds. The windows are contiguous and disjoint. Recognition can still change around cuts. Progress and partial results arrive after each outer call. Local WAV pause analysis uses ten-minute reads. Remote compressed pause audio is still decoded as one buffer.
 * Silero adjusts pauses separately. Avoid pre-filtering Cohere until an annotated comparison demonstrates a benefit for quiet speech. Whisper retains native VAD. Word times in seconds are shifted by the read offset exactly once. The existing writer adds the actual media offset of a converted clip. SentenceX uses lossless word spans. Confidence stays null because the binding can substitute 1.0 for missing probabilities.
 * [Native loop handling](https://github.com/CrispStrobe/CrispASR/blob/v0.8.60/docs/validation/issue674-loops-beyond-beam5.md) can retry a suspect greedy decode at beam 5 and subdivide persistent loops. noScribe applies no repetition filter. Inspect genuine extended repetitions and false starts when validating a release.
+
+The Windows wheel of CTranslate2 4.9.1 lacks a separate license document.
+The frozen builds include the [upstream MIT notice](https://github.com/OpenNMT/CTranslate2/blob/v4.9.1/LICENSE)
+from `third_party_licenses/CTranslate2-LICENSE.txt` when needed.
 
 ## Validation
 
@@ -68,5 +99,12 @@ Windows 11, Ryzen 7 6800U, integrated Radeon, four ASR threads in the direct tes
 Nano preserved all 88 words in the repeated sample on both devices. Maximum boundary drift relative to the first repetition was 60 ms. For 2B on CPU the same check returned 88 words with 4.7 ms mean and 30 ms maximum drift. An initial 2B run under concurrent test and build load aborted inside GGML during memory allocation. The isolated rerun succeeded. Keep memory headroom for tensors and scratch buffers in addition to the model file. On a constrained system avoid simultaneous jobs and use fast if necessary. The full 737 s German interview took 67 s via the CPU CLI with fast, explicit German, verbatim and no diarization. Its 225 VTT cues were chronological and non-overlapping. These checks measure consistency. Absolute timing accuracy needs hand-aligned references. The two 2B device runs differed in segmentation. Prefer CPU on this particular integrated GPU pending broader measurements.
 
 The Windows CPU PyInstaller build transcribed the interview excerpt with fast in clean mode. A separate HTML run with Nemotron produced two speaker IDs, overlapping turns and a leading pause anchor from 0 to 11.95 s. The opening “Ähm” and “Äh” in the verbatim transcript were absent in clean mode. This is a spot check only. The build reported an unresolved optional Numba TBB library and no standalone license files for kernels, sentencex and tokenizers. Check the collected notices before publication. Keep the prebuilt Windows editor outside the host dependency analysis. Its older OpenSSL DLLs are incompatible with this Python runtime. The specs collect the editor at the final packaging step, plus the optional kernels JSON and the dynamically imported SciPy FFT adapter.
+
+With faster-whisper restored, the unpacked Windows CPU application grew by
+about 108 MiB (3.1%) compared with the CrispASR-only build. This includes
+the PyAV version change and excludes user weights. The packaged CLI ran
+the first 25 seconds of the German interview with both Cohere Nano and a
+local CTranslate2 large-v3-turbo int8 export. The server test also verified
+German auto-detection and timed words with probabilities for that export.
 
 Outstanding checks include hand-aligned interview references, multi-hour and noisy audio, language switching, long natural repetitions, a real large-v3-turbo download, clean-machine GPU runtime packaging, dedicated AMD and Intel GPUs, CUDA, Linux, Docker and both macOS architectures. The Whisper binding was exercised with a separate tiny test model. No comparative WER or speedup over the old backend has been established.
