@@ -98,12 +98,12 @@ it:
   streaming_audio: 'Trasmissione audio al server...'
   start_canceling: 'Annullamento in corso... (attendere un secondo)'
   start_transcription: 'Trascrizione in corso...'
-  loading_whisper: 'Caricamento di CrispASR'
+  loading_whisper: 'Caricamento di ASR'
   pyannote_cuda_retry: |-
     Rilevato errore CUDA di PyAnnote. Riprovo sulla CPU. Questo tentativo riguarda solo il lavoro corrente.
     Per usare sempre la CPU ed evitare questo errore CUDA, impostare force_pyannote_cpu: true in config.yml.
   whisper_cuda_retry: |-
-    Rilevato errore GPU di CrispASR. Riprovo sulla CPU. Questo tentativo riguarda solo il lavoro corrente.
+    Rilevato errore GPU di ASR. Riprovo sulla CPU. Questo tentativo riguarda solo il lavoro corrente.
     Per usare sempre la CPU ed evitare questo errore GPU, impostare force_whisper_cpu: true in config.yml.
   gpu_worker_crash_retry: |-
     Il processo GPU di %{component} è terminato in modo imprevisto (codice di uscita %{exitcode}, ultima fase: %{stage}). La causa è sconosciuta. Questo lavoro verrà ritentato sulla CPU.
@@ -139,7 +139,7 @@ it:
   transcription_canceled: 'Vuoi davvero annullare la trascrizione?'   
   queue_cancel_all_confirm: 'Questo annullerà tutte le attività non completate nella coda. Vuoi continuare?'
   err_user_cancelation: 'Processo annullato dall utente.'
-  err_whisper_main: 'CrispASR terminato con il codice di errore %{e}'
+  err_whisper_main: 'ASR terminato con il codice di errore %{e}'
   err_transcription: 'Errore nella fase 3 - trascrizione'
   err_empty_transcript: 'Non è stato riconosciuto alcun testo nell’intervallo selezionato. Controlla l’audio e le impostazioni di trascrizione.'
   rescue_saving: 'Salvataggio con il nome originale non riuscito. Salvato invece in questo file: %{file}'
@@ -148,7 +148,7 @@ it:
   err_vtt_invalid_options: 'Avviso: le opzioni "Discorso sovrapposto", "Segna le pause" e "Timestamps" non sono supportate nei file VTT.'
   err_editor_invalid_format: "L'editor può essere utilizzato solo con file HTML. Vuoi avviarlo comunque?"
   err_editor_no_file: 'Nessuna attività di trascrizione completata disponibile. Avviare comunque l’editor?'
-  err_invalid_model: 'Nome duplicato ignorato per il modello CrispASR: "%{model_name}"'
+  err_invalid_model: 'Nome duplicato ignorato per il modello ASR: "%{model_name}"'
   err_partial_not_found: "File di trascrizione parziale non trovato."
   log_open_partial: "Apertura trascrizione parziale: %{file}"
 

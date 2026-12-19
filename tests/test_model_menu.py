@@ -17,6 +17,15 @@ def _model(backend, model_id):
                            frozenset({"transcription"}))
 
 
+@pytest.mark.parametrize("engine,runtime", [
+    ("whisper", "CrispASR"), ("cohere_v2", "CrispASR"), ("faster-whisper", "faster-whisper"),
+])
+def test_model_details_identify_local_runtime_only(engine, runtime):
+    local = ModelDescriptor(ModelRef("local-whisper", "special"), "special", engine)
+    assert main._model_details(local, "special") == f"special ({runtime})"
+    assert main._model_details(_model("remote", "special"), "special (Server)") == "special (Server)"
+
+
 class Menu:
     def __init__(self, value):
         self.value = value

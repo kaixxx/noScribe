@@ -98,12 +98,12 @@ fr:
   streaming_audio: "Transmission de l'audio au serveur..."
   start_canceling: "Annulation en cours... (veuillez patienter un instant)"
   start_transcription: "Transcription en cours..."
-  loading_whisper: "Chargement de CrispASR"
+  loading_whisper: "Chargement de ASR"
   pyannote_cuda_retry: |-
     Erreur CUDA PyAnnote détectée. Nouvel essai sur le CPU. Ce nouvel essai concerne uniquement la tâche en cours.
     Pour toujours utiliser le CPU et éviter cette erreur CUDA, définissez force_pyannote_cpu: true dans config.yml.
   whisper_cuda_retry: |-
-    Erreur GPU CrispASR détectée. Nouvel essai sur le CPU. Ce nouvel essai concerne uniquement la tâche en cours.
+    Erreur GPU ASR détectée. Nouvel essai sur le CPU. Ce nouvel essai concerne uniquement la tâche en cours.
     Pour toujours utiliser le CPU et éviter cette erreur GPU, définissez force_whisper_cpu: true dans config.yml.
   gpu_worker_crash_retry: |-
     Le processus GPU de %{component} s’est arrêté de manière inattendue (code de sortie %{exitcode}, dernière étape : %{stage}). La cause est inconnue. Nouvel essai de cette tâche sur le CPU.
@@ -139,7 +139,7 @@ fr:
   transcription_canceled: "Voulez-vous vraiment annuler la transcription ?"   
   queue_cancel_all_confirm: 'Cela annulera toutes les tâches non terminées dans la file. Voulez-vous continuer ?'
   err_user_cancelation: "Le processus a été annulé par l'utilisateur."
-  err_whisper_main: "Arrêt de CrispASR avec le code d'erreur %{e}"
+  err_whisper_main: "Arrêt de ASR avec le code d'erreur %{e}"
   err_transcription: "Erreur à l'étape 3 - transcription"
   err_empty_transcript: 'Aucun texte n’a été reconnu dans la plage sélectionnée. Vérifiez le fichier audio et les paramètres de transcription.'
   rescue_saving: "Échec de l'enregistrement sous le nom de fichier d'origine. Enregistré sous ce fichier à la place : %{file}"
@@ -148,7 +148,7 @@ fr:
   err_vtt_invalid_options: 'Avertissement : les options "Chevauchements de parole", "Marquer les pauses" et "Horodatage" ne sont pas prises en charge dans les fichiers VTT.'
   err_editor_invalid_format: "L'éditeur ne peut être utilisé qu'avec des fichiers HTML. Voulez-vous quand même le lancer ?"
   err_editor_no_file: "Aucune tâche de transcription terminée disponible. Démarrer l’éditeur quand même ?"
-  err_invalid_model: 'Nom en double ignoré pour le modèle CrispASR : "%{model_name}"'
+  err_invalid_model: 'Nom en double ignoré pour le modèle ASR : "%{model_name}"'
   err_partial_not_found: 'Fichier de transcription partielle introuvable.'
   log_open_partial: 'Ouverture de la transcription partielle : %{file}'
 

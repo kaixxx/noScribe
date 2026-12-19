@@ -1,4 +1,5 @@
 """Shared desktop and server catalogue. The historical plugin ID stays stable."""
+import json
 import logging
 import struct
 from dataclasses import dataclass
@@ -41,9 +42,30 @@ def _probe(path, modified, size):
     return None
 
 
+def _is_whisper_directory(path):
+    """Check CTranslate2's length-prefixed spec before accepting a model.bin."""
+    weights = path / "model.bin"
+    if not weights.is_file():
+        return False
+    with weights.open("rb") as stream:
+        header = stream.read(18)
+    if header[4:] != b"\x0c\x00WhisperSpec\x00":
+        return False
+    # Without tokenizer.json faster-whisper may try Hugging Face even with
+    # local_files_only=True. A complete local model must be self-contained.
+    if not (path / "tokenizer.json").is_file() or not any(
+            (path / name).is_file() for name in ("vocabulary.json", "vocabulary.txt")):
+        logger.warning("Missing local tokenizer or vocabulary in %s", path)
+        return False
+    with (path / "config.json").open(encoding="utf-8") as stream:
+        return isinstance(json.load(stream), dict)
+
+
 def engine(path):
     path = Path(path)
     try:
+        if path.is_dir():
+            return "faster-whisper" if _is_whisper_directory(path) else None
         if not path.is_file():
             return None
         stat = path.stat()
@@ -59,12 +81,18 @@ def discover(directory):
     for entry in sorted(directory.iterdir(), key=lambda p: p.name.casefold()):
         if entry.is_dir() and entry.name == "vad":
             continue
+        if (entry.is_dir() and entry.name not in BUNDLED and entry.name != WHISPER_LABEL
+                and ":" not in entry.name and engine(entry) == "faster-whisper"):
+            yield WhisperModel(entry.name, entry.resolve())
+            continue
         candidates = entry.iterdir() if entry.is_dir() else [entry]
         for path in sorted(candidates):
             if not path.is_file() or path.suffix.lower() not in {".gguf", ".bin"}:
                 continue
             name = entry.name if entry.is_dir() else path.stem
             if name in BUNDLED and path.name != BUNDLED[name].filename:
+                continue
+            if name == WHISPER_LABEL and path.name != WHISPER.filename:
                 continue
             if ":" in name or not engine(path):
                 logger.warning("Ignoring unsupported model %s", path)

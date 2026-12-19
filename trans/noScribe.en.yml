@@ -125,12 +125,12 @@ en:
   streaming_audio: 'Streaming audio to server...'
   start_canceling: 'Canceling... (please wait a second)'
   start_transcription: 'Transcription...'
-  loading_whisper: 'Loading CrispASR'
+  loading_whisper: 'Loading ASR'
   pyannote_cuda_retry: |-
     PyAnnote CUDA error detected. Retrying on CPU. This retry applies only to the current job.
     To always use CPU and avoid this CUDA error, set force_pyannote_cpu: true in config.yml.
   whisper_cuda_retry: |-
-    CrispASR GPU error detected. Retrying on CPU. This retry applies only to the current job.
+    ASR GPU error detected. Retrying on CPU. This retry applies only to the current job.
     To always use CPU and avoid this GPU error, set force_whisper_cpu: true in config.yml.
   gpu_worker_crash_retry: |-
     The %{component} GPU worker exited unexpectedly (exit code %{exitcode}, last stage: %{stage}). The cause is unknown. Retrying this job on CPU.
@@ -172,7 +172,7 @@ en:
   transcription_canceled: 'Do you really want to cancel the transcription?'  
   queue_cancel_all_confirm: 'This will cancel all unfinished jobs in the queue. Do you want to continue?' 
   err_user_cancelation: 'Process has been canceled by the user.'
-  err_whisper_main: CrispASR terminated with the error code %{e}
+  err_whisper_main: ASR terminated with the error code %{e}
   err_transcription: 'Error in step 3 - transcription'
   err_empty_transcript: 'No text was recognized in the selected range. Check the audio and transcription settings.'
   rescue_saving: 'Saving to the original filename failed. Saved instead in this file: %{file}'
@@ -181,7 +181,7 @@ en:
   err_vtt_invalid_options: 'Warning: The options "overlapping speech", "Mark pause" and "Timestamps" are not supported in VTT files.'
   err_editor_invalid_format: 'The editor can only be used with html files. Do you want to start it anyway?'
   err_editor_no_file: 'No finished transcription job available. Start the editor anyway?'
-  err_invalid_model: 'Ignored double name for CrispASR model: "%{model_name}"'
+  err_invalid_model: 'Ignored double name for ASR model: "%{model_name}"'
   err_partial_not_found: 'Partial transcript file not found.'
   log_open_partial: 'Opening partial transcript: %{file}'
 

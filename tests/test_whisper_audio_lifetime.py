@@ -75,7 +75,7 @@ def test_device_policy(monkeypatch):
 @pytest.mark.parametrize("backend,ok", [("cohere_v2", False), ("dolphin", True)])
 def test_only_custom_models_can_use_segment_times(monkeypatch, tmp_path, backend, ok):
     from queue import Queue
-    from noScribe.whisper_mp_worker import whisper_proc_entrypoint
+    from noScribe.crispasr_mp_worker import whisper_proc_entrypoint
 
     path = tmp_path / "test.wav"
     sf.write(path, np.zeros(2 * RATE), RATE)

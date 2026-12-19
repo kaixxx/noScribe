@@ -49,7 +49,7 @@ import i18n
 import yaml
 from customtkinter.windows.widgets.scaling import CTkScalingBaseClass
 from .asr_assets import COHERE_LANGUAGES, WHISPER, WHISPER_LABEL
-from .whisper_mp_worker import pause_boundaries
+from .crispasr_mp_worker import pause_boundaries
 from i18n import t
 from PIL import Image
 
@@ -322,7 +322,7 @@ def _show_startup_error(message: str) -> None:
         if root is not None:
             root.destroy()
 
-# determine optimal number of threads for CrispASR (depending on cpu cores)
+# determine optimal number of threads for local ASR (depending on cpu cores)
 if platform.system() == 'Windows':
     number_threads = get_config('threads', cpufeature.CPUFeature["num_physical_cores"])
 elif platform.system() == "Linux":
@@ -376,6 +376,13 @@ def format_job_summary(
 def transcription_model_name(model_labels: dict[str, str], model: ModelRef) -> str:
     """Return the same model label that the model selector shows."""
     return model_labels.get(str(model), model.model_id)
+
+
+def _model_details(model, label):
+    if model is None or model.ref.backend_id != LOCAL_WHISPER_BACKEND:
+        return label
+    runtime = "faster-whisper" if model.engine == "faster-whisper" else "CrispASR"
+    return f"{label} ({runtime})"
 
 
 def format_transcript_options(
@@ -863,7 +870,8 @@ def _init_app_state(app):
     whisper_models_readme = app.user_models_dir / "readme.txt"
     if not whisper_models_readme.exists():
         with open(whisper_models_readme, "w") as file:
-            file.write("Place CrispASR ASR models (.gguf or Whisper ggml-*.bin) here and restart noScribe. "
+            file.write("Place CrispASR files (.gguf or Whisper ggml-*.bin) or complete "
+                       "faster-whisper model folders here and restart noScribe. "
                        "Models without word timestamps use coarser native segment times.")
 
     app.queue = TranscriptionQueue()
@@ -2105,6 +2113,8 @@ class App(ctk.CTk):
                 model_name = transcription_model_name(
                     self.transcription_model_labels, job.transcription_model
                 )
+                model = self.transcription_models.get(str(job.transcription_model))
+                model_name = _model_details(model, model_name)
                 job_tooltip += '\n\n' + format_job_summary(job, model_name)
             except Exception:
                 pass
@@ -3462,7 +3472,7 @@ class App(ctk.CTk):
                             raise Exception(job.error_message)
 
                 #-------------------------------------------------------
-                # 3) Transcribe with CrispASR
+                # 3) Transcribe with the selected model
 
                 if not remote_workflow_pending:
                     job.status = JobStatus.TRANSCRIPTION
@@ -3609,7 +3619,7 @@ class App(ctk.CTk):
 
                         return segment
                                     
-                    # Run CrispASR in a spawned subprocess and stream segments
+                    # Run ASR in a spawned subprocess and stream segments
                     last_segment_end = 0
                     last_timestamp_ms = 0
                     first_segment = True
@@ -3992,7 +4002,7 @@ class App(ctk.CTk):
         job.gpu_errors[component] = error
         if error.classification == 'worker_crash':
             message = t('gpu_worker_crash_retry',
-                        component={'pyannote': 'PyAnnote', 'nemotron': 'Nemotron', 'whisper': 'CrispASR'}[component],
+                        component={'pyannote': 'PyAnnote', 'nemotron': 'Nemotron', 'whisper': 'ASR'}[component],
                         exitcode=error.exitcode, stage=error.stage,
                         option=f'force_{component}_cpu')
         else:
@@ -4001,7 +4011,7 @@ class App(ctk.CTk):
         return True
 
     def _run_whisper_subprocess_stream(self, tmp_audio_file: str, job, on_segment, diarization=None, on_reset=None):
-        """Run CrispASR through the UI-independent local backend."""
+        """Run ASR through the UI-independent local backend."""
         language = None
         request = TranscriptionRequest(
             audio_path=tmp_audio_file,
@@ -4432,7 +4442,7 @@ def show_available_models():
         
         print("Available transcription models:")
         for model in models:
-            print(f"  - {model.ref} ({model.display_name})")
+            print(f"  - {_model_details(model, str(model.ref))}")
         
         if not models:
             print("  No models found. Please check your installation.")

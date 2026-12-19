@@ -1,4 +1,4 @@
-"""Plugin adapter for the bundled CrispASR worker."""
+"""Plugin adapter for the local transcription workers."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class LocalWhisperPlugin:
             capabilities = self.manifest.capabilities
             if backend == "cohere_v2":
                 capabilities = capabilities - {"multilingual"}
-            elif backend not in {"crispasr", "whisper"}:
+            elif backend not in {"crispasr", "whisper", "faster-whisper"}:
                 import crispasr
                 caps = crispasr.backend_capabilities(backend)
                 capabilities = {"transcription"}

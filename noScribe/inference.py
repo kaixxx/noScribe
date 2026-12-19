@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import queue as pyqueue
+from pathlib import Path
 import threading
 from dataclasses import dataclass, field
 from typing import Callable, Mapping, Optional
@@ -267,7 +268,7 @@ class InferenceWorkerError(RuntimeError):
 
 
 class LocalInferenceBackend:
-    """Run the existing Whisper and Pyannote workers outside the GUI layer."""
+    """Run ASR and diarization workers outside the GUI layer."""
 
     def __init__(
         self,
@@ -326,8 +327,6 @@ class LocalInferenceBackend:
         *,
         device_override: str | None = None,
     ) -> TranscriptionInfo:
-        from .whisper_mp_worker import whisper_proc_entrypoint
-
         self._cancel_event.clear()
         if request.model.backend_id != LOCAL_WHISPER_BACKEND:
             raise ValueError(
@@ -337,6 +336,13 @@ class LocalInferenceBackend:
             model_path = self._whisper_models[request.model.model_id]
         except KeyError as error:
             raise ValueError(f"Unknown local Whisper model: {request.model}") from error
+
+        # Discovery registers complete CTranslate2 directories and individual
+        # CrispASR files. The child rechecks the directory before loading it.
+        if Path(model_path).is_dir():
+            from .faster_whisper_mp_worker import whisper_proc_entrypoint
+        else:
+            from .crispasr_mp_worker import whisper_proc_entrypoint
 
         worker_args = {
             "model_path": model_path,

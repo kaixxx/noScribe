@@ -1,4 +1,4 @@
-"""Settings schema owned by the bundled CrispASR plugin."""
+"""Settings schema owned by the local ASR plugin."""
 
 from dataclasses import asdict, dataclass
 

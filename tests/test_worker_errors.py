@@ -62,12 +62,13 @@ def test_chained_error_retains_trace_and_classification():
 
 
 @pytest.mark.parametrize('worker_module, failing_import', [
-    ('whisper_mp_worker', 'crispasr'), ('pyannote_mp_worker', 'torch'),
+    ('faster_whisper_mp_worker', 'ctranslate2'), ('crispasr_mp_worker', 'crispasr'), ('pyannote_mp_worker', 'torch'),
 ])
 def test_workers_report_import_errors_before_device_selection(monkeypatch, worker_module, failing_import):
-    from noScribe import whisper_mp_worker
+    from noScribe import crispasr_mp_worker, faster_whisper_mp_worker
     from noScribe.plugins.local_pyannote import worker as pyannote_mp_worker
-    module = {'whisper_mp_worker': whisper_mp_worker, 'pyannote_mp_worker': pyannote_mp_worker}[worker_module]
+    module = {'faster_whisper_mp_worker': faster_whisper_mp_worker,
+              'crispasr_mp_worker': crispasr_mp_worker, 'pyannote_mp_worker': pyannote_mp_worker}[worker_module]
     original_import = builtins.__import__
 
     def fake_import(name, *args, **kwargs):
@@ -77,7 +78,8 @@ def test_workers_report_import_errors_before_device_selection(monkeypatch, worke
 
     monkeypatch.setattr(builtins, '__import__', fake_import)
     messages = Queue()
-    entrypoint = getattr(module, 'whisper_proc_entrypoint' if worker_module == 'whisper_mp_worker' else 'pyannote_proc_entrypoint')
+    entrypoint = getattr(module, 'whisper_proc_entrypoint' if worker_module != 'pyannote_mp_worker' else 'pyannote_proc_entrypoint')
+    monkeypatch.setenv('HF_HUB_OFFLINE', '1')
     entrypoint({'device': 'auto'}, messages)
     result = list(messages.queue)[-1]
     assert result['ok'] is False
@@ -92,7 +94,7 @@ def test_workers_report_import_errors_before_device_selection(monkeypatch, worke
 def test_whisper_reports_selected_device_and_inference_failures(monkeypatch, tmp_path, failed_stage):
     import soundfile
     import numpy as np
-    from noScribe.whisper_mp_worker import whisper_proc_entrypoint
+    from noScribe.crispasr_mp_worker import whisper_proc_entrypoint
 
     monkeypatch.setattr('noScribe.asr_runtime.devices', lambda _: [('cuda', 2**32)])
 
