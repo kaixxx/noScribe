@@ -24,6 +24,8 @@ from PyInstaller.utils.hooks import collect_dynamic_libs
 
 datas += list(bundle_files())
 datas += collect_data_files('crispasr')
+datas += collect_data_files('faster_whisper')
+binaries += collect_dynamic_libs('ctranslate2')
 datas += collect_data_files('kernels', includes=['_internals/python_depends.json'])
 binaries += collect_dynamic_libs('crispasr')
 

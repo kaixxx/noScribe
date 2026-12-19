@@ -4,7 +4,8 @@
 torch==2.8
 AdvancedHTMLParser
 appdirs
-av
+av<19  # faster-whisper 1.2.1 requires av.open(metadata_errors=...)
+faster-whisper==1.2.1
 cpufeature
 customtkinter
 CTkToolTip

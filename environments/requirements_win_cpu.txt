@@ -1,6 +1,7 @@
 # Install with `pip install -r requirements_win_cpu.txt`
 torch
-av
+av<19  # faster-whisper 1.2.1 requires av.open(metadata_errors=...)
+faster-whisper==1.2.1
 AdvancedHTMLParser
 appdirs
 cpufeature
