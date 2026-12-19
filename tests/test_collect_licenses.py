@@ -76,6 +76,17 @@ def test_collects_metadata_and_package_documents_for_included_distribution(tmp_p
     assert all(Path(source).is_file() and kind == "DATA" for _, source, kind in data)
 
 
+def test_ctranslate2_license_fallback(tmp_path, monkeypatch):
+    site = tmp_path / "site"
+    distribution = make_distribution(site, "ctranslate2", {"ctranslate2/lib.dll": "binary"})
+    monkeypatch.setattr(collector.metadata, "distributions", lambda: [distribution])
+    notice = collector.PROJECT_ROOT / "third_party_licenses/CTranslate2-LICENSE.txt"
+    notice.write_text("MIT License")
+    data = collector.collect_license_files(
+        [("lib.dll", str(site / "ctranslate2/lib.dll"), "BINARY")], tmp_path / "work")
+    assert ("third_party_licenses/ctranslate2-1.2/LICENSE", str(notice), "DATA") in data
+
+
 def test_honors_declared_license_filename_for_binary_distribution(tmp_path, monkeypatch):
     site = tmp_path / "site"
     distribution = make_distribution(site, "native", {

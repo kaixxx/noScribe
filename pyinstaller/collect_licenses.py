@@ -86,6 +86,10 @@ def collect_license_files(entries, output_dir):
             if source.is_file():
                 destination = PurePosixPath(directory) / relative
                 documents.append((str(destination), str(source)))
+        if not documents and name.lower() == "ctranslate2":
+            # The Windows wheel omits the upstream MIT notice.
+            source = PROJECT_ROOT / "third_party_licenses" / "CTranslate2-LICENSE.txt"
+            documents.append((f"{directory}/LICENSE", str(source)))
         packages.append((name, version, sorted(set(documents))))
 
     exception_path = PROJECT_ROOT / "CUDA-EXCEPTION.txt"
@@ -96,7 +100,8 @@ def collect_license_files(entries, output_dir):
         "Third-party license files",
         "",
         "Generated from installed distributions represented in this build.",
-        "Package license documents come from those installed distributions.",
+        "Where the CTranslate2 wheel omits its MIT license, the build uses",
+        "https://github.com/OpenNMT/CTranslate2/blob/v4.9.1/LICENSE",
         "This does not establish completeness for native libraries, models,",
         "or embedded applications such as noScribeEdit.",
         "",
