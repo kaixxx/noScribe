@@ -875,6 +875,7 @@ def _init_app_state(app):
     # If True, cancel only the currently running job (triggered from queue row "X")
     app._cancel_job_only = False
     app.current_progress = -1
+    app.current_progress_step = 0
     # Track background activity for robust shutdown
     app._worker_threads = []
     app._ffmpeg_proc = None
@@ -1331,8 +1332,12 @@ class App(ctk.CTk):
         )
         self.log_stop_btn.pack(side='right', padx=(0, 10), pady=0)
 
-        self.log_progress_bar = ctk.CTkProgressBar(self.log_progress_frame, mode='determinate', fg_color="gray17")
+        self.log_progress_group = ctk.CTkFrame(self.log_progress_frame, fg_color='transparent')
+        self.log_progress_label = ctk.CTkLabel(self.log_progress_group, text='', anchor='w')
+        self.log_progress_label.pack(fill='x')
+        self.log_progress_bar = ctk.CTkProgressBar(self.log_progress_group, mode='determinate', fg_color="gray17")
         self.log_progress_bar.set(0)
+        self.log_progress_bar.pack(fill='x')
         
         self.hyperlink = HyperlinkManager(self.log_textbox._textbox)
 
@@ -2883,20 +2888,26 @@ class App(ctk.CTk):
         if progr >= 1:
             progr = 0.99 # whisper sometimes still needs some time to finish even if the progress is already at 100%. This can be confusing, so we never go above 99%...
 
-        if abs(progr - self.current_progress) < 0.01:
-            # stop updating progress bars if the change is less than 1% (0.01)
+        if step == self.current_progress_step and abs(progr - self.current_progress) < 0.01:
             return
         self.current_progress = progr
-        
-        # Update log_progress_bar
-        if self.current_progress > 0:
-            self.log_progress_bar.set(self.current_progress)
-            if not self.log_progress_bar.winfo_ismapped():
-                self.log_progress_bar.pack(padx=(0,10), pady=0, expand=True, fill='x', anchor='sw', side='left')
+        self.current_progress_step = step
+
+        if progr >= 0:
+            stage = {1: 'audio_conversion', 2: 'speaker_identification', 3: 'transcription'}[step]
+            stage_count = 2 if speaker_detection == 'none' else 3
+            stage_number = min(step, stage_count)
+            percentage = min(99, round(progr * 100))
+            self.log_progress_label.configure(
+                text=f"{t('overall_progress').rstrip()} {percentage}% ({stage_number}/{stage_count}) | {t(stage)}",
+            )
+            self.log_progress_bar.set(progr)
+            if not self.log_progress_group.winfo_manager():
+                self.log_progress_group.pack(padx=(0, 10), fill='x', expand=True, side='left')
         else:
+            self.log_progress_label.configure(text='')
             self.log_progress_bar.set(0)
-            if self.log_progress_bar.winfo_ismapped():
-                self.log_progress_bar.pack_forget()
+            self.log_progress_group.pack_forget()
         
         # Update progress of currently running job in queue table
         if progr >= 0:
@@ -3227,6 +3238,7 @@ class App(ctk.CTk):
 
                 self.logn()
                 self.logn(t('start_audio_conversion'), 'highlight')
+                self.set_progress(1, 0, speaker_setting)
 
                 converters = {
                     '.wav': audio.convert.ToWav,
@@ -3371,7 +3383,7 @@ class App(ctk.CTk):
                         diarization_engine = self._diarization_engine(job)
                         if diarization_engine in ('nemotron', 'pyannote'):
                             self.logn(t(f'loading_{diarization_engine}'))
-                        # self.set_progress(1, 100, speaker_setting)
+                        self.set_progress(2, 0, speaker_setting)
 
                         while not remote_workflow_pending:
                             try:
@@ -3420,6 +3432,7 @@ class App(ctk.CTk):
                     self.logn()
                     self.logn(t('start_transcription'), 'highlight')
                     self.logn(t('loading_whisper'))
+                    self.set_progress(3, 0, speaker_setting)
 
                 info = None
                 transcription_success = False
@@ -4067,6 +4080,7 @@ class App(ctk.CTk):
                 if operation == 'diarization':
                     job.status = JobStatus.SPEAKER_IDENTIFICATION
                     self.update_queue_table()
+                    self.set_progress(2, 0, _job_speaker_setting(job))
                 elif operation == 'transcription':
                     language = None
                     if event.get('retry'):
@@ -4076,6 +4090,7 @@ class App(ctk.CTk):
                     self.logn()
                     self.logn(t('start_transcription'), 'highlight')
                     self.logn(t('loading_whisper'))
+                    self.set_progress(3, 0, _job_speaker_setting(job))
             elif event_type == 'status':
                 message_id = str(event.get('message_id') or '')
                 params = event.get('params') or {}

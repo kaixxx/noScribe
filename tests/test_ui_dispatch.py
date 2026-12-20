@@ -1,6 +1,7 @@
 import io
 import queue
 import threading
+from unittest.mock import Mock
 
 import pytest
 
@@ -82,6 +83,71 @@ def test_log_stop_button_can_cancel_audio_conversion_before_progress():
     job.set_canceled()
     app.update_queue_controls()
     assert app.log_stop_btn.state == app.queue_stop_btn.state == main.ctk.DISABLED
+
+
+@pytest.mark.parametrize(
+    ('speaker_detection', 'steps', 'expected'),
+    [
+        (
+            'none',
+            [(1, 0), (1, 100), (3, 0), (3, 50), (3, 99.9)],
+            [
+                "Overall progress: 0% (1/2) | audio conversion",
+                "Overall progress: 5% (1/2) | audio conversion",
+                "Overall progress: 5% (2/2) | transcription",
+                "Overall progress: 52% (2/2) | transcription",
+                "Overall progress: 99% (2/2) | transcription",
+            ],
+        ),
+        (
+            'enabled',
+            [(1, 0), (1, 100), (2, 0), (2, 100), (3, 0), (3, 100)],
+            [
+                "Overall progress: 0% (1/3) | audio conversion",
+                "Overall progress: 5% (1/3) | audio conversion",
+                "Overall progress: 5% (2/3) | speaker identification",
+                "Overall progress: 50% (2/3) | speaker identification",
+                "Overall progress: 50% (3/3) | transcription",
+                "Overall progress: 99% (3/3) | transcription",
+            ],
+        ),
+    ],
+)
+def test_progress_label_follows_stage_boundaries(monkeypatch, speaker_detection, steps, expected):
+    labels = {
+        'overall_progress': 'Overall progress: ',
+        'audio_conversion': 'audio conversion',
+        'speaker_identification': 'speaker identification',
+        'transcription': 'transcription',
+    }
+    monkeypatch.setattr(main, 't', labels.__getitem__)
+    app = _app_stub()
+    app.current_progress = -1
+    app.current_progress_step = 0
+    app.log_progress_bar = Mock()
+    app.log_progress_group = Mock()
+    app.log_progress_group.winfo_manager.return_value = ''
+    app.log_progress_label = Mock()
+    app.queue_row_widgets = {}
+    app.queue = TranscriptionQueue()
+    job = TranscriptionJob()
+    app.queue.add_job(job)
+    job.set_running()
+
+    for stage_value in steps:
+        app.set_progress(*stage_value, speaker_detection)
+    assert [call.kwargs['text'] for call in app.log_progress_label.configure.call_args_list] == expected
+    app.log_progress_group.pack.assert_called()
+    assert 0.99 <= job.progress < 1
+
+    app.log_progress_group.winfo_manager.return_value = 'pack'
+    app.set_progress(0, 0)
+    app.log_progress_group.pack_forget.assert_called_once()
+    app.log_progress_bar.set.assert_called_with(0)
+    app.log_progress_label.configure.assert_called_with(text='')
+
+    app.set_progress(1, 0, speaker_detection)
+    app.log_progress_label.configure.assert_called_with(text=expected[0])
 
 
 def test_background_progress_messages_replace_one_line_atomically():
