@@ -95,6 +95,7 @@ def test_only_custom_models_can_use_segment_times(monkeypatch, tmp_path, backend
 
 
 def test_cuda_access_violation_is_reported_before_close_and_resume_keeps_offsets(monkeypatch, tmp_path):
+    from contextlib import contextmanager
     from queue import Queue
     from noScribe.crispasr_mp_worker import whisper_proc_entrypoint
 
@@ -103,7 +104,18 @@ def test_cuda_access_violation_is_reported_before_close_and_resume_keeps_offsets
     with sf.SoundFile(path) as source:
         expected = list(windows(source, 10))
     monkeypatch.setattr("noScribe.asr_runtime.windows", lambda source, _: windows(source, 10))
-    monkeypatch.setattr("noScribe.asr_runtime.select_device", lambda *args: "cuda")
+    def select_device(_crisp, _requested, _size, log):
+        log("Available RAM: 8094 MiB")
+        log("cuda: 11250 MiB free")
+        return "cuda"
+
+    @contextmanager
+    def native_diagnostics(log):
+        yield
+        log("Native model configuration")
+
+    monkeypatch.setattr("noScribe.asr_runtime.select_device", select_device)
+    monkeypatch.setattr("noScribe.asr_runtime.native_diagnostics", native_diagnostics)
     monkeypatch.setattr("crispasr.set_gpu_backend", lambda *args: None)
     native = SimpleNamespace(text="Ja, ja.", words=[
         SimpleNamespace(text="Ja,", start=0.1, end=0.3),
@@ -126,22 +138,35 @@ def test_cuda_access_violation_is_reported_before_close_and_resume_keeps_offsets
     assert failure["retry_window"]["previous"] == "."
     emitted = [m["segment"] for m in messages.queue if m["type"] == "segment"]
     assert len(emitted) == 1
+    startup_logs = [m for m in messages.queue if m["type"] == "log"]
+    assert [m["msg"] for m in startup_logs[:4]] == [
+        "Available RAM: 8094 MiB", "cuda: 11250 MiB free",
+        "Native model configuration", "CrispASR: cohere_v2, device=cuda",
+    ]
+    assert all(m["level"] == "debug" for m in startup_logs)
 
     model = Mock(backend="cohere_v2")
     model.transcribe.return_value = [native]
     monkeypatch.setattr("crispasr.Session", Mock(return_value=model))
     resume = failure["retry_window"]
     messages = Queue()
-    whisper_proc_entrypoint(dict(args, single_window=True, resume_sample=resume["sample"],
+    whisper_proc_entrypoint(dict(args, resume_sample=resume["sample"],
                                 resume_previous=resume["previous"]), messages)
     result = messages.queue[-1]
     assert result["ok"]
-    assert result["next_window"]["sample"] == round(expected[2][0] * RATE)
-    np.testing.assert_array_equal(model.transcribe.call_args.args[0], expected[1][1])
+    assert len(model.transcribe.call_args_list) == len(expected) - 1
+    for call, (_, pcm) in zip(model.transcribe.call_args_list, expected[1:]):
+        np.testing.assert_array_equal(call.args[0], pcm)
     resumed = [m["segment"] for m in messages.queue if m["type"] == "segment"]
-    assert resumed == [dict(start=expected[1][0] + 0.1, end=expected[1][0] + 0.6,
-                           text=" Ja, ja.", words=[
-                               dict(word=" Ja,", start=expected[1][0] + 0.1,
-                                    end=expected[1][0] + 0.3, prob=None),
-                               dict(word=" ja.", start=expected[1][0] + 0.4,
-                                    end=expected[1][0] + 0.6, prob=None)])]
+    assert len(resumed) == len(expected) - 1
+    for segment, (offset, _) in zip(resumed, expected[1:]):
+        assert segment == dict(start=offset + 0.1, end=offset + 0.6,
+                               text=" Ja, ja.", words=[
+                                   dict(word=" Ja,", start=offset + 0.1,
+                                        end=offset + 0.3, prob=None),
+                                   dict(word=" ja.", start=offset + 0.4,
+                                        end=offset + 0.6, prob=None)])
+    resume_logs = [m for m in messages.queue if m["type"] == "log"]
+    assert len(resume_logs) == len(expected) - 1
+    assert all(m["level"] == "debug" and m["msg"].startswith("CrispASR: decoding audio")
+               for m in resume_logs)

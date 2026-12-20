@@ -238,3 +238,45 @@ def test_log_message_after_live_progress_starts_a_new_line(capsys):
         "diarization: 0%", "Nemotron: Using cpu", "diarization: 20%", "diarization: 100%", "",
     ]
     assert "diarization: 0%\nNemotron: Using cpu\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_transcription_diagnostics_are_only_written_to_file(combined, capsys):
+    from types import SimpleNamespace
+
+    app = _app_stub()
+    app.log_file = io.StringIO()
+    app.log_len = 0
+    app.log_textbox = _FakeLogTextbox()
+    app.cancel = False
+    job = TranscriptionJob()
+    job.status = JobStatus.TRANSCRIPTION
+    messages = [
+        ("debug", "Available RAM: 8094 MiB"),
+        ("debug", "CrispASR: decoding audio 3533.00–3600.01 s"),
+        ("warn", "Resuming in a fresh process."),
+    ]
+
+    def transcribe(_request, **callbacks):
+        for level, message in messages:
+            callbacks["on_log"](level, message)
+
+    def run_workflow(_request, **callbacks):
+        for level, message in messages:
+            callbacks["on_event"]({
+                "type": "log", "operation": "transcription",
+                "level": level, "msg": message,
+            })
+
+    app.inference_backend = SimpleNamespace(transcribe=transcribe, run_workflow=run_workflow)
+    if combined:
+        from noScribe.models import ModelRef
+        job.transcription_model = ModelRef("server", "precise")
+        job.diarization_model = ModelRef("server", "nemotron")
+        app.inference_backend.get_model = lambda _ref: SimpleNamespace(engine="nemotron")
+        app._run_remote_workflow("audio.wav", job, on_segment=lambda *_: None, diarization=[])
+    else:
+        app._run_whisper_subprocess_stream("audio.wav", job, on_segment=lambda *_: None)
+    assert app.log_file.getvalue().splitlines() == [message for _, message in messages]
+    assert app.log_textbox.text == "Resuming in a fresh process.\n"
+    assert capsys.readouterr().out == "Resuming in a fresh process.\n"

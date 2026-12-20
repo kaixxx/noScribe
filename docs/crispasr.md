@@ -78,8 +78,10 @@ job, and locally escalates from process termination to a hard kill when needed.
 Server-side deadlines are configurable in the [server documentation](../noScribe/server/README.md).
 
 On long CUDA Cohere runs, diagnose a stall using the logged start and end
-of each native inference call. If the suspect range works with a fresh
-model session, compare a long run with the upstream options
+of each native inference call in the file log. Hardware and model-loading
+diagnostics are also written to the file log at the start of transcription
+and are suppressed on window-recovery process restarts. If the suspect range
+works with a fresh model session, compare a long run with the upstream options
 `CRISPASR_COHERE_V2_BATCH_BEAM=0` and, separately,
 `CRISPASR_COHERE_V2_TRIM=1`. The latter releases reusable arenas between calls.
 Both are administrator-controlled environment variables. Their effectiveness
@@ -93,8 +95,10 @@ for every outer audio window completed all 21 windows on the affected server.
 The normal noScribe path retains one model session per job. If a Cohere CUDA
 transcription raises this access-violation exception, the child reports the
 failed window's exact sample position before attempting cleanup. The parent
-terminates the damaged child, retries the failed window once, and runs each
-remaining window in a separate process. Only the unfinished window is retried.
+terminates the damaged child and resumes from the failed window in a fresh
+process. That process is reused for subsequent windows until another access
+violation or the end of the job. At each new failure position, the unfinished
+window can be retried once.
 Previously emitted segments, absolute word times, and genuine repetitions
 are preserved. A second failure at the same position is reported through the
 existing GPU error policy. Other failures retain the existing timeout and

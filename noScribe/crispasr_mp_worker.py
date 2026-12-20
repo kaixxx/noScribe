@@ -30,10 +30,13 @@ def whisper_decode(model, pcm, language, args, status):
 
 def whisper_proc_entrypoint(args: dict, q):
     state = WorkerState(q, args.get("device"))
-    continuation = None
 
-    def log(message):
-        q.put(dict(type="log", level="info", msg=message))
+    def log(message, level="info"):
+        q.put(dict(type="log", level=level, msg=message))
+
+    def startup_diagnostic(message):
+        if "resume_sample" not in args:
+            log(message, "debug")
 
     def status(message_id, params=None):
         q.put(dict(type="status", level="info", message_id=message_id, params=params or {}))
@@ -50,18 +53,18 @@ def whisper_proc_entrypoint(args: dict, q):
         path = Path(args["model_path"])
         requested = args.get("device") or "auto"
         state.update("device_selection")
-        device = select_device(crispasr, requested, path.stat().st_size, log)
+        device = select_device(crispasr, requested, path.stat().st_size, startup_diagnostic)
         state.update("model_loading", device=device)
         crispasr.set_gpu_backend(device)
         whisper = path.suffix.lower() == ".bin"
-        with native_diagnostics(log):
+        with native_diagnostics(startup_diagnostic):
             model = (crispasr.CrispASR(str(path)) if whisper else
                      crispasr.Session(str(path), n_threads=args.get("cpu_threads", 4),
                                       use_gpu=device != "cpu", verbosity=1))
         with closing(model):
             if not whisper:
                 configure(model, path, args)
-            log(f"CrispASR: {'whisper' if whisper else model.backend}, device={device}")
+            startup_diagnostic(f"CrispASR: {'whisper' if whisper else model.backend}, device={device}")
             state.update("audio_loading")
             language = args.get("language")
             multilingual = args.get("multilingual", False)
@@ -86,7 +89,7 @@ def whisper_proc_entrypoint(args: dict, q):
                 previous = args.get("resume_previous", "")
                 seconds = 30 if custom or multilingual else 180
                 for offset, pcm in windows(source, seconds):
-                    log(f"CrispASR: decoding audio {offset:.2f}–{offset + len(pcm) / RATE:.2f} s")
+                    log(f"CrispASR: decoding audio {offset:.2f}–{offset + len(pcm) / RATE:.2f} s", "debug")
                     if whisper:
                         language, text, words = whisper_decode(
                             model, pcm, None if multilingual else language, args, status)
@@ -125,15 +128,8 @@ def whisper_proc_entrypoint(args: dict, q):
                             previous = part["text"][-1]
                             q.put(dict(type="segment", segment=part))
                     q.put(dict(type="progress", pct=100 * source.tell() / len(source)))
-                    if args.get("single_window"):
-                        if source.tell() < len(source):
-                            continuation = {"sample": source.tell(), "previous": previous}
-                        break
-        result = dict(type="result", ok=True, info=dict(duration=duration, sample_rate=RATE,
-                                                       language=language, language_probability=None))
-        if continuation is not None:
-            result["next_window"] = continuation
-        q.put(result)
+        q.put(dict(type="result", ok=True, info=dict(duration=duration, sample_rate=RATE,
+                                                   language=language, language_probability=None)))
     except Exception as error:
         failure = state.failure(error)
         if (state.device in {"cuda", "metal", "vulkan"} and isinstance(error, RuntimeError)

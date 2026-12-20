@@ -368,20 +368,12 @@ class LocalInferenceBackend:
                     raise WorkerError(result)
                 last_retry_sample = retry["sample"]
                 on_log("warn", "CrispASR CUDA access violation at "
-                       f"{last_retry_sample / 16000:.2f} s. Retrying in a fresh process; "
-                       "remaining audio windows will each use a fresh process.")
-                worker_args.update(device="cuda", single_window=True,
+                       f"{last_retry_sample / 16000:.2f} s. Resuming in a fresh process.")
+                worker_args.update(device="cuda",
                                    resume_sample=last_retry_sample,
                                    resume_previous=retry["previous"])
                 continue
-            next_window = result.get("next_window")
-            if next_window is None:
-                return TranscriptionInfo.from_mapping(result.get("info") or {})
-            if (not worker_args.get("single_window")
-                    or next_window["sample"] <= worker_args.get("resume_sample", 0)):
-                raise ValueError("Invalid transcription continuation position")
-            worker_args.update(resume_sample=next_window["sample"],
-                               resume_previous=next_window["previous"])
+            return TranscriptionInfo.from_mapping(result.get("info") or {})
 
     def _transcribe_attempt(self, entrypoint, worker_args, on_segment, on_log,
                             on_status, on_progress, is_cancelled):

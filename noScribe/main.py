@@ -4040,7 +4040,8 @@ class App(ctk.CTk):
 
         def log_message(level: str, message: str) -> None:
             mark_transcription_started()
-            self.logn(message, 'error' if level == 'error' else None)
+            self.logn(message, 'error' if level == 'error' else None,
+                      where='file' if level == 'debug' else 'both')
 
         def update_progress(percent: float, detail: str | None) -> None:
             mark_transcription_started()
@@ -4165,6 +4166,7 @@ class App(ctk.CTk):
                     self.logn(
                         message,
                         'error' if event.get('level') == 'error' else None,
+                        where='file' if event.get('level') == 'debug' else 'both',
                     )
             elif event_type == 'progress' and event.get('pct') is not None:
                 percent = float(event['pct'])

@@ -361,10 +361,10 @@ def test_real_silent_child_is_reaped():
     assert {child.pid for child in mp.active_children()} <= before
 
 
-@pytest.mark.parametrize("repeat_failure", [False, True])
-def test_cuda_window_recovery_keeps_committed_segments(monkeypatch, repeat_failure):
+@pytest.mark.parametrize("failure_mode", ["none", "same", "later"])
+def test_cuda_window_recovery_keeps_committed_segments(monkeypatch, failure_mode):
     failed_sample = 2800000
-    next_sample = 5600000
+    next_sample = 8400000
     failure = {
         "type": "result", "ok": False, "device": "cuda", "stage": "transcription",
         "classification": "gpu_runtime", "error": "access violation",
@@ -374,16 +374,19 @@ def test_cuda_window_recovery_keeps_committed_segments(monkeypatch, repeat_failu
     def segment(start, text):
         return {"type": "segment", "segment": {"start": start, "end": start + 1, "text": text}}
 
-    attempts = [
-        [segment(0, "Ja, ja."), failure],
-        [failure] if repeat_failure else [
-            segment(175, " Wiederholung."),
-            {"type": "result", "ok": True, "info": {"duration": 540},
-             "next_window": {"sample": next_sample, "previous": "."}},
-        ],
-        [segment(350, " Ja, ja."), {"type": "result", "ok": True,
-                                   "info": {"duration": 540, "language": "de"}}],
-    ]
+    attempts = [[segment(0, "Ja, ja."), failure]]
+    final = {"type": "result", "ok": True, "info": {"duration": 700, "language": "de"}}
+    if failure_mode == "same":
+        attempts.append([failure])
+    else:
+        resumed = [segment(175, " Wiederholung."), segment(350, " Ja, ja.")]
+        if failure_mode == "later":
+            resumed.append(dict(failure, retry_window={"sample": next_sample, "previous": "."}))
+        else:
+            resumed.extend([segment(525, " Ende."), final])
+        attempts.append(resumed)
+    if failure_mode == "later":
+        attempts.append([segment(525, " Ende."), final])
     processes = []
     arguments = []
 
@@ -399,7 +402,7 @@ def test_cuda_window_recovery_keeps_committed_segments(monkeypatch, repeat_failu
     backend = inference.LocalInferenceBackend({"precise": "models/precise/model.gguf"})
     request = TranscriptionRequest("audio.wav", ModelRef(LOCAL_WHISPER_BACKEND, "precise"))
     emitted = []
-    if repeat_failure:
+    if failure_mode == "same":
         with pytest.raises(inference.WorkerError) as error:
             backend.transcribe(request, on_segment=emitted.append)
         assert error.value.allows_cpu_retry
@@ -407,15 +410,13 @@ def test_cuda_window_recovery_keeps_committed_segments(monkeypatch, repeat_failu
         assert [s.text for s in emitted] == ["Ja, ja."]
     else:
         result = backend.transcribe(request, on_segment=emitted.append)
-        assert result.duration == 540
-        assert [s.text for s in emitted] == ["Ja, ja.", " Wiederholung.", " Ja, ja."]
-        assert [s.start for s in emitted] == [0, 175, 350]
-        assert len(processes) == 3
-        assert arguments[2]["single_window"]
-        assert arguments[2]["resume_sample"] == next_sample
-    assert "single_window" not in arguments[0]
+        assert result.duration == 700
+        assert [s.text for s in emitted] == ["Ja, ja.", " Wiederholung.", " Ja, ja.", " Ende."]
+        assert [s.start for s in emitted] == [0, 175, 350, 525]
+        assert len(processes) == (3 if failure_mode == "later" else 2)
+        if failure_mode == "later":
+            assert arguments[2]["resume_sample"] == next_sample
     assert arguments[1]["device"] == "cuda"
-    assert arguments[1]["single_window"]
     assert arguments[1]["resume_sample"] == failed_sample
     assert arguments[1]["resume_previous"] == "."
     assert all(process.closed for process in processes)
@@ -425,7 +426,7 @@ def _simulated_cuda_worker(args, queue):
     import time
 
     sample = args.get("resume_sample", 0)
-    if not args.get("single_window"):
+    if "resume_sample" not in args:
         queue.put({"type": "segment", "segment": {"start": 0, "end": 1, "text": "Ja."}})
         queue.put({"type": "result", "ok": False, "device": "cuda",
                    "stage": "transcription", "classification": "gpu_runtime",
@@ -433,13 +434,10 @@ def _simulated_cuda_worker(args, queue):
                    "retry_window": {"sample": 2800000, "previous": "."}})
         time.sleep(60)  # Simulate the native close() that never returns.
     else:
-        start = sample / 16000
-        queue.put({"type": "segment", "segment": {"start": start, "end": start + 1,
-                                                "text": " Ja."}})
-        result = {"type": "result", "ok": True, "info": {"duration": 540}}
-        if sample == 2800000:
-            result["next_window"] = {"sample": 5600000, "previous": "."}
-        queue.put(result)
+        for start in range(sample // 16000, 540, 175):
+            queue.put({"type": "segment", "segment": {"start": start, "end": start + 1,
+                                                    "text": " Ja."}})
+        queue.put({"type": "result", "ok": True, "info": {"duration": 540}})
 
 
 def test_fresh_os_processes_after_native_cleanup_hang(monkeypatch):
@@ -455,6 +453,6 @@ def test_fresh_os_processes_after_native_cleanup_hang(monkeypatch):
     emitted = []
     request = TranscriptionRequest("audio.wav", ModelRef(LOCAL_WHISPER_BACKEND, "precise"))
     assert backend.transcribe(request, on_segment=emitted.append).duration == 540
-    assert [s.start for s in emitted] == [0, 175, 350]
+    assert [s.start for s in emitted] == [0, 175, 350, 525]
     assert time.monotonic() - start < 60
     assert {child.pid for child in mp.active_children()} <= before
