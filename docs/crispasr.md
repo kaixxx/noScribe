@@ -86,6 +86,20 @@ Both are administrator-controlled environment variables. Their effectiveness
 for a particular stall and their performance impact require a long-run test
 on the affected GPU. See the [Cohere v2 runtime documentation](https://github.com/CrispStrobe/CrispASR/blob/v0.8.60/docs/architecture.md#cohere_v2).
 
+A Windows CUDA test of the 2B model on a one-hour recording identified an
+access violation in `crispasr_session_transcribe_lang` after repeated
+calls, followed by a hang in `Session.close()`. Using separate OS processes
+for every outer audio window completed all 21 windows on the affected server.
+The normal noScribe path retains one model session per job. If a Cohere CUDA
+transcription raises this access-violation exception, the child reports the
+failed window's exact sample position before attempting cleanup. The parent
+terminates the damaged child, retries the failed window once, and runs each
+remaining window in a separate process. Only the unfinished window is retried.
+Previously emitted segments, absolute word times, and genuine repetitions
+are preserved. A second failure at the same position is reported through the
+existing GPU error policy. Other failures retain the existing timeout and
+error handling. This recovery requires validation on the affected CUDA host.
+
 * `LocalInferenceBackend` uses the same model-based dispatch on desktop and server. One model instance serves the job. Cancellation terminates the child. Queue states, progress, segment dictionaries and structured failures use the existing protocol. The worker reports available RAM and queries GGML devices and free GPU memory. `device: auto` permits one CPU retry through the existing job logic. Use `cpu` for a hard opt-out, or `cuda`, `vulkan` or `metal` for a specific build in `plugin-settings/local-whisper.yml`. Free VRAM is an estimate, especially on integrated graphics.
 * [Cohere](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) accept Auto or ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi and zh. Auto supplies no reliable detected language code through this API. Disfluencies selects verbatim or clean. Only Whisper uses the YAML prompts, via the Whisper-specific CrispASR binding. Multilingual Whisper re-detects language per window.
 * The Session API runs Cohere's own quiet-point splitting (up to 35 seconds) and CTC/word-boundary alignment. A separate outer read limits ASR memory to windows of at most 180 seconds, cutting at a low-energy point in the final five seconds. The windows are contiguous and disjoint. Recognition can still change around cuts. Progress and partial results arrive after each outer call. Local WAV pause analysis uses ten-minute reads. Remote compressed pause audio is still decoded as one buffer.

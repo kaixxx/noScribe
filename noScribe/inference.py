@@ -352,10 +352,42 @@ class LocalInferenceBackend:
             "extensions": request.extensions,
         }
 
+        last_retry_sample = -1
+        while True:
+            if self._cancel_event.is_set() or is_cancelled():
+                raise InferenceCancelled("Inference canceled")
+            result = self._transcribe_attempt(
+                whisper_proc_entrypoint, worker_args, on_segment, on_log,
+                on_status, on_progress, is_cancelled,
+            )
+            if not result.get("ok"):
+                retry = result.get("retry_window")
+                if (retry is None or result.get("device") != "cuda"
+                        or retry["sample"] <= last_retry_sample
+                        or retry["sample"] < worker_args.get("resume_sample", 0)):
+                    raise WorkerError(result)
+                last_retry_sample = retry["sample"]
+                on_log("warn", "CrispASR CUDA access violation at "
+                       f"{last_retry_sample / 16000:.2f} s. Retrying in a fresh process; "
+                       "remaining audio windows will each use a fresh process.")
+                worker_args.update(device="cuda", single_window=True,
+                                   resume_sample=last_retry_sample,
+                                   resume_previous=retry["previous"])
+                continue
+            next_window = result.get("next_window")
+            if next_window is None:
+                return TranscriptionInfo.from_mapping(result.get("info") or {})
+            if (not worker_args.get("single_window")
+                    or next_window["sample"] <= worker_args.get("resume_sample", 0)):
+                raise ValueError("Invalid transcription continuation position")
+            worker_args.update(resume_sample=next_window["sample"],
+                               resume_previous=next_window["previous"])
+
+    def _transcribe_attempt(self, entrypoint, worker_args, on_segment, on_log,
+                            on_status, on_progress, is_cancelled):
         context = mp.get_context("spawn")
-        process, result_queue = start_worker(context, whisper_proc_entrypoint, worker_args)
+        process, result_queue = start_worker(context, entrypoint, worker_args)
         self._set_active(process, result_queue)
-        info = {}
         worker_state = {'device': 'cpu' if worker_args['device'] == 'cpu' else None,
                         'stage': 'starting'}
 
@@ -380,14 +412,9 @@ class LocalInferenceBackend:
                 elif message_type == "segment":
                     on_segment(TranscriptionSegment.from_mapping(message.get("segment") or {}))
                 elif message_type == "result":
-                    if not message.get("ok"):
-                        raise WorkerError(message)
-                    info = message.get("info") or {}
-                    break
+                    return message
         finally:
             self._cleanup(process, result_queue)
-
-        return TranscriptionInfo.from_mapping(info)
 
     def run_diarization_worker(
         self,

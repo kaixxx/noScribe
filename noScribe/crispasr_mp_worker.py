@@ -30,6 +30,7 @@ def whisper_decode(model, pcm, language, args, status):
 
 def whisper_proc_entrypoint(args: dict, q):
     state = WorkerState(q, args.get("device"))
+    continuation = None
 
     def log(message):
         q.put(dict(type="log", level="info", msg=message))
@@ -73,11 +74,16 @@ def whisper_proc_entrypoint(args: dict, q):
                         status("language_en_only")
             with soundfile.SoundFile(args["audio_path"]) as source:
                 duration = len(source) / RATE
-                status("start_transcription")
+                resume_sample = args.get("resume_sample", 0)
+                if not 0 <= resume_sample < len(source):
+                    raise ValueError("Invalid transcription resume position")
+                source.seek(resume_sample)
+                if "resume_sample" not in args:
+                    status("start_transcription")
                 state.update("transcription")
                 custom = not whisper and model.backend != "cohere_v2"
                 warned = False
-                previous = ""
+                previous = args.get("resume_previous", "")
                 seconds = 30 if custom or multilingual else 180
                 for offset, pcm in windows(source, seconds):
                     log(f"CrispASR: decoding audio {offset:.2f}–{offset + len(pcm) / RATE:.2f} s")
@@ -86,7 +92,20 @@ def whisper_proc_entrypoint(args: dict, q):
                             model, pcm, None if multilingual else language, args, status)
                         results = [(text, words, None)]
                     else:
-                        results = [(s.text, s.words, s) for s in model.transcribe(pcm, language=language)]
+                        try:
+                            results = [(s.text, s.words, s) for s in model.transcribe(pcm, language=language)]
+                        except OSError as error:
+                            if device != "cuda" or custom or "access violation" not in str(error).lower():
+                                raise
+                            # The native CUDA session may hang in close() after
+                            # an access violation. Notify the parent while this
+                            # window has not yet emitted any transcript segments.
+                            failure = state.failure(error)
+                            failure.update(classification="gpu_runtime", retry_window={
+                                "sample": round(offset * RATE), "previous": previous,
+                            })
+                            q.put(failure)
+                            return
                     for text, words, native in results:
                         if previous and text and not text[0].isspace() and not previous.isspace():
                             if language not in {"zh", "ja"} and not ("\u3000" <= text[0] <= "\u9fff"):
@@ -106,8 +125,15 @@ def whisper_proc_entrypoint(args: dict, q):
                             previous = part["text"][-1]
                             q.put(dict(type="segment", segment=part))
                     q.put(dict(type="progress", pct=100 * source.tell() / len(source)))
-        q.put(dict(type="result", ok=True, info=dict(duration=duration, sample_rate=RATE,
-                                                      language=language, language_probability=None)))
+                    if args.get("single_window"):
+                        if source.tell() < len(source):
+                            continuation = {"sample": source.tell(), "previous": previous}
+                        break
+        result = dict(type="result", ok=True, info=dict(duration=duration, sample_rate=RATE,
+                                                       language=language, language_probability=None))
+        if continuation is not None:
+            result["next_window"] = continuation
+        q.put(result)
     except Exception as error:
         failure = state.failure(error)
         if (state.device in {"cuda", "metal", "vulkan"} and isinstance(error, RuntimeError)

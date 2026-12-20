@@ -92,3 +92,56 @@ def test_only_custom_models_can_use_segment_times(monkeypatch, tmp_path, backend
         assert [m["segment"] for m in messages.queue if m["type"] == "segment"] == [
             dict(text="Hello.", start=0.1, end=1.5, words=[])]
         assert any("less precise" in m.get("msg", "") for m in messages.queue)
+
+
+def test_cuda_access_violation_is_reported_before_close_and_resume_keeps_offsets(monkeypatch, tmp_path):
+    from queue import Queue
+    from noScribe.crispasr_mp_worker import whisper_proc_entrypoint
+
+    path = tmp_path / "long.wav"
+    sf.write(path, np.random.default_rng(42).standard_normal(RATE * 23) * 0.1, RATE)
+    with sf.SoundFile(path) as source:
+        expected = list(windows(source, 10))
+    monkeypatch.setattr("noScribe.asr_runtime.windows", lambda source, _: windows(source, 10))
+    monkeypatch.setattr("noScribe.asr_runtime.select_device", lambda *args: "cuda")
+    monkeypatch.setattr("crispasr.set_gpu_backend", lambda *args: None)
+    native = SimpleNamespace(text="Ja, ja.", words=[
+        SimpleNamespace(text="Ja,", start=0.1, end=0.3),
+        SimpleNamespace(text="ja.", start=0.4, end=0.6),
+    ])
+    model = Mock(backend="cohere_v2")
+    model.transcribe.side_effect = [[native], OSError("exception: access violation reading 0x0000000000000000")]
+    monkeypatch.setattr("crispasr.Session", Mock(return_value=model))
+    messages = Queue()
+    # In the real failure close hangs. The error must already be in the
+    # parent channel before we attempt any native cleanup.
+    model.close.side_effect = lambda: (
+        messages.queue[-1]["retry_window"]["sample"] == round(expected[1][0] * RATE)
+        or pytest.fail("Native error was not reported before close")
+    )
+    args = dict(device="cuda", model_path=path, audio_path=str(path), language="de")
+    whisper_proc_entrypoint(args, messages)
+    failure = messages.queue[-1]
+    assert not failure["ok"] and failure["classification"] == "gpu_runtime"
+    assert failure["retry_window"]["previous"] == "."
+    emitted = [m["segment"] for m in messages.queue if m["type"] == "segment"]
+    assert len(emitted) == 1
+
+    model = Mock(backend="cohere_v2")
+    model.transcribe.return_value = [native]
+    monkeypatch.setattr("crispasr.Session", Mock(return_value=model))
+    resume = failure["retry_window"]
+    messages = Queue()
+    whisper_proc_entrypoint(dict(args, single_window=True, resume_sample=resume["sample"],
+                                resume_previous=resume["previous"]), messages)
+    result = messages.queue[-1]
+    assert result["ok"]
+    assert result["next_window"]["sample"] == round(expected[2][0] * RATE)
+    np.testing.assert_array_equal(model.transcribe.call_args.args[0], expected[1][1])
+    resumed = [m["segment"] for m in messages.queue if m["type"] == "segment"]
+    assert resumed == [dict(start=expected[1][0] + 0.1, end=expected[1][0] + 0.6,
+                           text=" Ja, ja.", words=[
+                               dict(word=" Ja,", start=expected[1][0] + 0.1,
+                                    end=expected[1][0] + 0.3, prob=None),
+                               dict(word=" ja.", start=expected[1][0] + 0.4,
+                                    end=expected[1][0] + 0.6, prob=None)])]
