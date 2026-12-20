@@ -37,12 +37,15 @@ def _profile(url, **overrides):
 
 @contextmanager
 def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
-                     evidence=((0.9,),), failure=None, opus=False, queued=True):
+                     evidence=((0.9,),), failure=None, opus=False, queued=True,
+                     stall=None, lease=False):
     received = []
     operations = []
     features = ["queued_workflows"] if queued else []
     if opus:
         features.append(OPUS_UPLOAD_FEATURE)
+    if lease:
+        features.append("client_lease")
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -54,6 +57,7 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                     "protocol_version": api_version,
                     "server_version": "workflow-test",
                     "features": features,
+                    "client_lease_interval_seconds": 0.1 if lease else 15,
                     "data": [
                         {
                             "id": "local-whisper/precise",
@@ -146,6 +150,9 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
             self.send_header("Content-Type", "application/x-ndjson")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
+            if stall is not None:
+                # Send headers, but leave the stream silent until the test ends.
+                stall.wait(10)
             self.wfile.write(payload)
 
         def do_DELETE(self):
@@ -605,3 +612,47 @@ def test_a_large_diarization_result_arrives_whole_and_in_time(tmp_path):
         plugin.cancel()
         plugin.close()
     assert results[0].diarization.extensions == {"test-backend": {"evidence": evidence}}
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_silent_server_stream_is_interruptible(tmp_path, monkeypatch, cancel):
+    import time
+    import noScribe.plugins.remote_http.plugin as remote
+
+    monkeypatch.setattr(remote, "_STREAM_IDLE_TIMEOUT", 1.0)
+    audio = tmp_path / "audio.flac"
+    audio.write_bytes(b"fLaC-test")
+    release = threading.Event()
+    errors = []
+    with _workflow_server(stall=release, lease=True) as (url, received):
+        plugin = RemoteHttpPlugin(_profile(url))
+        request = TranscriptionRequest(str(audio), ModelRef("ifs-server", "local-whisper/precise"))
+
+        def run():
+            try:
+                plugin.transcribe(request, on_segment=lambda _: None)
+            except Exception as error:
+                errors.append(error)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 3
+            while not any(path.endswith("/audio") for _, path, _, _ in received):
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+            if cancel:
+                plugin.cancel()
+            thread.join(timeout=3)
+            assert not thread.is_alive()
+            assert isinstance(errors[0], InferenceCancelled if cancel else InferenceWorkerError)
+            assert any(method == "DELETE" for method, *_ in received)
+            upload = next(headers for method, path, headers, _ in received
+                          if method == "POST" and path.endswith("/audio"))
+            assert upload["X-noScribe-Client-Lease"] == "1"
+            if not cancel:
+                assert sum(method == "GET" and path.endswith("/job-1")
+                           for method, path, *_ in received) > 1
+        finally:
+            release.set()
+            plugin.close()

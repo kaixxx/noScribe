@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import asyncio
+import logging
 import os
 import queue
 import tempfile
 import threading
 import time
-from contextlib import closing
 from pathlib import Path
 from typing import Callable, Iterator, Mapping, Protocol
 
@@ -39,6 +39,7 @@ from .storage import prepare_runtime_directory
 
 
 MAX_RESERVATION_JSON_BYTES = 64 * 1024
+logger = logging.getLogger("uvicorn.error")
 _END = object()
 _AUDIO_SUFFIX_BY_CONTENT_TYPE = {
     **{mime: suffix for suffix, mime in AUDIO_UPLOAD_CONTENT_TYPES.items()},
@@ -113,6 +114,7 @@ class InferenceService:
         self.scheduler = scheduler
         self.processor = processor
         self._cancel_events: dict[str, threading.Event] = {}
+        self._client_activity: dict[str, float] = {}
         self._lock = threading.Lock()
         prepare_runtime_directory(
             self.config.runtime_dir, require_tmpfs=self.config.require_tmpfs
@@ -168,12 +170,12 @@ class InferenceService:
                         raise HTTPException(408, "Audio upload timed out.")
                     try:
                         chunk = await asyncio.wait_for(
-                            anext(chunks), timeout=remaining
+                            anext(chunks), timeout=min(remaining, self.config.client_idle_timeout_seconds)
                         )
                     except StopAsyncIteration:
                         break
                     except TimeoutError as error:
-                        raise HTTPException(408, "Audio upload timed out.") from error
+                        raise HTTPException(408, "Audio upload stopped responding.") from error
                     if self.scheduler.get(snapshot.job_id, token, renew=False).state is JobState.CANCELING:
                         raise HTTPException(409, "Audio upload was cancelled.")
                     received += len(chunk)
@@ -192,49 +194,86 @@ class InferenceService:
             raise
 
     def stream_processing(
-        self, snapshot: JobSnapshot, token: str, audio_path: Path
+        self, snapshot: JobSnapshot, token: str, audio_path: Path, *, client_lease=False
     ) -> StreamingResponse:
-        events = self.processing_events(snapshot, token, audio_path)
+        events = self.processing_events(snapshot, token, audio_path, heartbeat=True,
+                                        client_lease=client_lease)
 
-        def encode():
-            with closing(events):
-                for event in events:
-                    yield json.dumps(event, ensure_ascii=False) + "\n"
+        async def encode():
+            completed = False
+            try:
+                while True:
+                    event = await asyncio.to_thread(next, events, _END)
+                    if event is _END:
+                        completed = True
+                        return
+                    yield "\n" if event is None else json.dumps(event, ensure_ascii=False) + "\n"
+            finally:
+                if not completed:
+                    try:
+                        self.cancel(snapshot.job_id, token)
+                    except JobNotFound:
+                        pass
 
         return StreamingResponse(
             encode(),
             media_type="application/x-ndjson",
-            headers={"Cache-Control": "no-store"},
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
     def processing_events(
-        self, snapshot: JobSnapshot, token: str, audio_path: Path
+        self, snapshot: JobSnapshot, token: str, audio_path: Path, *,
+        heartbeat=False, client_lease=False,
     ) -> Iterator[dict]:
         events: queue.Queue[object] = queue.Queue(maxsize=100)
         cancel_event = threading.Event()
         timed_out = threading.Event()
         finished = threading.Event()
+        watchdog_stop = threading.Event()
+        client_timeout = threading.Event()
         with self._lock:
             if self.scheduler.get(snapshot.job_id, token, renew=False).state is JobState.CANCELING:
                 cancel_event.set()
             self._cancel_events[snapshot.job_id] = cancel_event
+            if client_lease:
+                self._client_activity[snapshot.job_id] = time.monotonic()
 
         def emit(event: dict) -> None:
+            if event.get("type") == "log" and str(event.get("msg", "")).startswith("CrispASR: decoding audio"):
+                logger.info("%s: %s", snapshot.job_id, event["msg"])
+            deadline = time.monotonic() + self.config.client_idle_timeout_seconds
             while not cancel_event.is_set():
                 try:
                     events.put(event, timeout=0.1)
                     return
                 except queue.Full:
-                    continue
+                    if time.monotonic() >= deadline:
+                        logger.warning("%s: client stopped consuming results", snapshot.job_id)
+                        client_timeout.set()
+                        cancel_event.set()
+                        return
+
+        def watch_client():
+            while not watchdog_stop.wait(min(1.0, self.config.client_idle_timeout_seconds / 2)):
+                with self._lock:
+                    last = self._client_activity.get(snapshot.job_id)
+                    if last is not None and time.monotonic() - last >= self.config.client_idle_timeout_seconds:
+                        logger.warning("%s: client lease expired", snapshot.job_id)
+                        client_timeout.set()
+                        self._cancel_locked(snapshot.job_id, token)
+                        return
 
         def run() -> None:
             def timeout_job() -> None:
+                logger.warning("%s: processing deadline exceeded", snapshot.job_id)
                 timed_out.set()
                 self.cancel(snapshot.job_id, token)
 
             timer = threading.Timer(self.config.job_timeout_seconds, timeout_job)
             timer.daemon = True
             timer.start()
+            watchdog = threading.Thread(target=watch_client, daemon=True)
+            watchdog.start()
             error_code = None
             diagnostics = None
             try:
@@ -250,11 +289,17 @@ class InferenceService:
                 elif isinstance(error, InvalidTranscriptionAudio):
                     error_code = "invalid_audio"
                     diagnostics = {"reason": str(error)}
+                elif isinstance(error, WorkerError) and error.classification == "worker_timeout":
+                    error_code = "worker_timeout"
+                    diagnostics = _failure_details(error)
+                    logger.warning("%s: %s", snapshot.job_id, error)
                 else:
                     error_code = "server_job_failed"
                     diagnostics = _failure_details(error)
             finally:
                 timer.cancel()
+                watchdog_stop.set()
+                watchdog.join()
                 # A timeout callback must finish before a new job can use the
                 # shared processor; otherwise it could cancel that next job.
                 timer.join()
@@ -266,6 +311,7 @@ class InferenceService:
                         diagnostics = {**_failure_details(error), "stage": "cleanup"}
                 with self._lock:
                     self._cancel_events.pop(snapshot.job_id, None)
+                    self._client_activity.pop(snapshot.job_id, None)
                     if cancel_event.is_set():
                         self.scheduler.cancel(snapshot.job_id, token)
                         self.scheduler.finish_cancel(snapshot.job_id, token)
@@ -283,7 +329,8 @@ class InferenceService:
                 else:
                     try:
                         events.put_nowait({"type": "result", "ok": False,
-                                           "error": 'job_timeout' if timed_out.is_set() else 'job_cancelled'})
+                                           "error": ('job_timeout' if timed_out.is_set() else
+                                                     'client_timeout' if client_timeout.is_set() else 'job_cancelled')})
                     except queue.Full:
                         pass
                 try:
@@ -300,6 +347,7 @@ class InferenceService:
         except RuntimeError:
             with self._lock:
                 self._cancel_events.pop(snapshot.job_id, None)
+                self._client_activity.pop(snapshot.job_id, None)
                 self.scheduler.cancel(snapshot.job_id, token)
                 try:
                     audio_path.unlink(missing_ok=True)
@@ -309,6 +357,7 @@ class InferenceService:
 
         def generate():
             completed_stream = False
+            next_heartbeat = time.monotonic() + 5
             try:
                 while True:
                     try:
@@ -317,6 +366,9 @@ class InferenceService:
                         if finished.is_set():
                             completed_stream = True
                             return
+                        if heartbeat and time.monotonic() >= next_heartbeat:
+                            next_heartbeat = time.monotonic() + 5
+                            yield None
                         continue
                     if event is _END:
                         completed_stream = True
@@ -331,13 +383,23 @@ class InferenceService:
 
         return generate()
 
+    def job_status(self, job_id, token):
+        snapshot = self.scheduler.get(job_id, token)
+        with self._lock:
+            if job_id in self._client_activity:
+                self._client_activity[job_id] = time.monotonic()
+        return snapshot
+
     def cancel(self, job_id: str, token: str) -> JobSnapshot:
         with self._lock:
-            snapshot = self.scheduler.cancel(job_id, token)
-            event = self._cancel_events.get(job_id)
-            if event is not None:
-                event.set()
-                self.processor.cancel()
+            return self._cancel_locked(job_id, token)
+
+    def _cancel_locked(self, job_id, token):
+        snapshot = self.scheduler.cancel(job_id, token)
+        event = self._cancel_events.get(job_id)
+        if event is not None:
+            event.set()
+            self.processor.cancel()
         return snapshot
 
 
@@ -383,7 +445,8 @@ def create_app(
         return {
             "protocol_version": NOSCRIBE_HTTP_API_PROTOCOL_VERSION,
             "server_version": app.version,
-            "features": ["queued_workflows", OPUS_UPLOAD_FEATURE],
+            "features": ["queued_workflows", OPUS_UPLOAD_FEATURE, "client_lease"],
+            "client_lease_interval_seconds": min(15.0, config.client_idle_timeout_seconds / 3),
             "data": processor.list_models(),
         }
 
@@ -442,7 +505,7 @@ def create_app(
         job_id: str,
         x_noscribe_job_token: str = Header(alias="X-noScribe-Job-Token"),
     ):
-        return _snapshot_response(scheduler.get(job_id, x_noscribe_job_token))
+        return _snapshot_response(service.job_status(job_id, x_noscribe_job_token))
 
     @app.delete("/noscribe/jobs/{job_id}")
     def cancel_job(
@@ -463,7 +526,8 @@ def create_app(
         path = await service.receive_audio(
             request, snapshot, x_noscribe_job_token
         )
-        return service.stream_processing(snapshot, x_noscribe_job_token, path)
+        return service.stream_processing(snapshot, x_noscribe_job_token, path,
+                                         client_lease=request.headers.get("X-noScribe-Client-Lease") == "1")
 
     install_openai_transcription(app, service)
     return app

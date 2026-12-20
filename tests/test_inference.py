@@ -69,6 +69,12 @@ class _FakeContext:
         self.queue = _FakeQueue(self.messages)
         return self.queue
 
+    def start_worker(self, context, target, args):
+        result_queue = self.Queue()
+        process = self.Process(target, (args, result_queue))
+        process.start()
+        return process, result_queue
+
     def Process(self, target, args):
         self.process = _FakeProcess(target, args)
         return self.process
@@ -173,7 +179,7 @@ def test_local_backend_translates_worker_stream(monkeypatch):
             },
         ]
     )
-    monkeypatch.setattr(inference.mp, "get_context", lambda method: context)
+    monkeypatch.setattr(inference, "start_worker", context.start_worker)
     logs = []
     progress = []
     segments = []
@@ -220,7 +226,7 @@ def test_diarization_evidence_survives_worker_and_transcription_request(monkeypa
         "segments": [{"start": 0, "end": 80, "label": "SPEAKER_00",
                       "extensions": {"example-plugin": {"score": 0.9}}}],
     }])
-    monkeypatch.setattr(inference.mp, "get_context", lambda method: context)
+    monkeypatch.setattr(inference, "start_worker", context.start_worker)
     backend = inference.LocalInferenceBackend(whisper_models={"model": "model"})
     result = LocalNemotronPlugin(backend).diarize(DiarizationRequest("audio.wav"))
     assert result.extensions == evidence
@@ -249,7 +255,7 @@ def test_plugin_device_settings_reach_each_worker(monkeypatch, tmp_path):
     store.save("local-nemotron", {"device": "cuda"})
     registry = create_builtin_registry({"model": "model"}, LocalWorkerSettings(), tmp_path)
     context = _FakeContext([{"type": "result", "ok": True}])
-    monkeypatch.setattr(inference.mp, "get_context", lambda method: context)
+    monkeypatch.setattr(inference, "start_worker", context.start_worker)
     registry.transcribe(TranscriptionRequest("audio.wav", ModelRef(LOCAL_WHISPER_BACKEND, "model")),
                         on_segment=lambda segment: None)
     assert context.process.args[0]["device"] == "cpu"
@@ -270,7 +276,7 @@ def test_local_backend_preserves_worker_error_trace(monkeypatch):
             }
         ]
     )
-    monkeypatch.setattr(inference.mp, "get_context", lambda method: context)
+    monkeypatch.setattr(inference, "start_worker", context.start_worker)
 
     with pytest.raises(inference.WorkerError) as caught:
         LocalNemotronPlugin(inference.LocalInferenceBackend()).diarize(
@@ -286,7 +292,7 @@ def test_local_backend_preserves_worker_error_trace(monkeypatch):
 def test_cpu_override_is_scoped_to_one_worker_call(monkeypatch):
     context = _FakeContext([{'type': 'state', 'device': 'cpu', 'stage': 'transcription'},
                             {'type': 'result', 'ok': True}])
-    monkeypatch.setattr(inference.mp, 'get_context', lambda method: context)
+    monkeypatch.setattr(inference, "start_worker", context.start_worker)
     backend = inference.LocalInferenceBackend(whisper_models={'model': 'models/model'})
     request = TranscriptionRequest('audio.wav', ModelRef(LOCAL_WHISPER_BACKEND, 'model'))
     backend.transcribe(request, on_segment=lambda _: None, device_override='cpu')
@@ -301,3 +307,55 @@ def test_cpu_override_is_scoped_to_one_worker_call(monkeypatch):
     assert plugin.settings.device == 'auto'
     plugin.diarize(DiarizationRequest('audio.wav'))
     assert context.process.args[0]['device'] == 'auto'
+
+
+def test_silent_worker_timeout_and_hard_kill(monkeypatch):
+    from unittest.mock import Mock
+
+    class StuckProcess:
+        exitcode = None
+
+        def __init__(self):
+            self.alive = True
+            self.terminate = Mock()
+            self.close = Mock()
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout):
+            assert timeout is not None
+
+        def kill(self):
+            self.alive = False
+
+    process = StuckProcess()
+    result_queue = _FakeQueue([])
+    monkeypatch.setattr(inference, "start_worker", lambda *args: (process, result_queue))
+    backend = inference.LocalInferenceBackend(
+        {"model": "model"}, LocalWorkerSettings(worker_idle_timeout_seconds=0.01))
+    with pytest.raises(inference.WorkerError) as error:
+        backend.transcribe(TranscriptionRequest("audio.wav", ModelRef(LOCAL_WHISPER_BACKEND, "model")),
+                           on_segment=lambda _: None)
+    assert error.value.classification == "worker_timeout"
+    process.terminate.assert_called_once()
+    process.close.assert_called_once()
+    assert not process.alive and result_queue.closed
+
+
+def _unresponsive_worker(_args, queue):
+    import time
+    queue.put({"type": "state", "device": "cpu", "stage": "transcription"})
+    time.sleep(60)
+
+
+def test_real_silent_child_is_reaped():
+    import multiprocessing as mp
+
+    before = {child.pid for child in mp.active_children()}
+    backend = inference.LocalInferenceBackend(
+        settings=LocalWorkerSettings(worker_idle_timeout_seconds=3))
+    with pytest.raises(inference.WorkerError) as error:
+        backend.run_diarization_worker(_unresponsive_worker, {"device": "cpu"})
+    assert error.value.classification == "worker_timeout"
+    assert {child.pid for child in mp.active_children()} <= before

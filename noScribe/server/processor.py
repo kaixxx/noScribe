@@ -9,7 +9,7 @@ from ..asr_assets import COHERE_LANGUAGES
 from ..audio.convert import ToWav
 from ..inference import (
     DiarizationRequest, DiarizationResult, TranscriptionRequest, InferenceCancelled,
-    LOCAL_WHISPER_BACKEND, LOCAL_DIARIZATION_BACKEND, LOCAL_NEMOTRON_BACKEND,
+    LOCAL_WHISPER_BACKEND, LOCAL_DIARIZATION_BACKEND, LOCAL_NEMOTRON_BACKEND, LocalWorkerSettings,
 )
 from ..models import ModelDescriptor, ModelRef
 from ..plugins.registry import BackendRegistry
@@ -31,7 +31,7 @@ class RegistryWorkflowProcessor:
         audio_validator: Callable[[Path, float], float] | None = None,
     ):
         self.registry = registry
-        self._wav_converter = wav_converter or _convert_to_wav
+        self._wav_converter = wav_converter
         self._max_audio_seconds = max_audio_seconds
         self._audio_validator = audio_validator or validate_uploaded_audio
         self._models = self._build_model_map(registry.list_models())
@@ -91,7 +91,10 @@ class RegistryWorkflowProcessor:
             else:
                 self._audio_validator(audio_path, self._max_audio_seconds)
                 wav_path = audio_path.with_suffix(".wav")
-                self._wav_converter(audio_path, wav_path)
+                if self._wav_converter is None:
+                    _convert_to_wav(audio_path, wav_path, is_cancelled)
+                else:
+                    self._wav_converter(audio_path, wav_path)
 
             diarization = None
             for task_index, task in enumerate(job.tasks):
@@ -284,6 +287,7 @@ def create_server_registry(config) -> BackendRegistry:
     model_paths = discover_whisper_models(config.whisper_models_dir)
     registry = create_builtin_registry(
         whisper_models=model_paths,
+        settings=LocalWorkerSettings(worker_idle_timeout_seconds=config.worker_idle_timeout_seconds),
         settings_dir=config.plugin_settings_dir,
     )
     return registry
@@ -336,10 +340,11 @@ def discover_whisper_models(directory: Path) -> dict[str, str]:
     return {model.name: str(model.path) for model in discover(Path(directory))}
 
 
-def _convert_to_wav(source: Path, target: Path) -> None:
+def _convert_to_wav(source: Path, target: Path, is_cancelled=lambda: False) -> None:
     with ToWav(source, target, force=True) as converter:
         while converter.convert():
-            pass
+            if is_cancelled():
+                raise InferenceCancelled("Audio conversion cancelled")
 
 
 def _options(task: JobTask, *, allowed: set[str]) -> dict[str, object]:

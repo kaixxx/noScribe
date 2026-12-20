@@ -127,7 +127,7 @@ def test_server_shutdown_removes_models_and_restart_restores_them(app, monkeypat
         def _fetch_models(self):
             if not online[self.profile.id]:
                 raise ConnectionError("offline")
-            return [_model(self.profile.id, "remote-model")], "test", {"queued_workflows"}
+            return [_model(self.profile.id, "remote-model")], "test", {"queued_workflows"}, 15.0
 
     monkeypatch.setattr(factory, "RemoteHttpPlugin", RemotePlugin)
     app.remote_backend_profiles = tuple(RemoteBackendProfile(

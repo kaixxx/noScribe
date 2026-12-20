@@ -11,6 +11,8 @@ upload_ready_ttl_seconds: 30
 terminal_job_ttl_seconds: 60
 upload_timeout_seconds: 3600
 job_timeout_seconds: 86400
+worker_idle_timeout_seconds: 900
+client_idle_timeout_seconds: 120
 
 openai_transcription:
   model: local-whisper/precise

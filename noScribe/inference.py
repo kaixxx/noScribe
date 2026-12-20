@@ -6,11 +6,13 @@ import multiprocessing as mp
 import queue as pyqueue
 from pathlib import Path
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Callable, Mapping, Optional
 
 from .models import ModelRef
 from .worker_errors import WorkerError
+from .worker_channel import start_worker, stop_worker
 from .plugins.protocol import validate_extensions, validate_worker_event
 
 
@@ -53,6 +55,7 @@ class LocalWorkerSettings:
     cpu_threads: int = 4
     force_whisper_cpu: bool = False
     vad_threshold: float = 0.5
+    worker_idle_timeout_seconds: float = 900.0
 
 
 @dataclass(frozen=True)
@@ -302,16 +305,8 @@ class LocalInferenceBackend:
             raise ValueError(f"Unknown inference component: {component}")
 
     def cancel(self) -> None:
-        """Request cancellation and promptly terminate the active child."""
+        """Signal the reader; it owns termination and queue cleanup."""
         self._cancel_event.set()
-        with self._lock:
-            process = self._process
-        if process is not None:
-            try:
-                if process.is_alive():
-                    process.terminate()
-            except Exception:
-                pass
 
     def close(self) -> None:
         self.cancel()
@@ -358,12 +353,7 @@ class LocalInferenceBackend:
         }
 
         context = mp.get_context("spawn")
-        result_queue = context.Queue()
-        process = context.Process(
-            target=whisper_proc_entrypoint,
-            args=(worker_args, result_queue),
-        )
-        process.start()
+        process, result_queue = start_worker(context, whisper_proc_entrypoint, worker_args)
         self._set_active(process, result_queue)
         info = {}
         worker_state = {'device': 'cpu' if worker_args['device'] == 'cpu' else None,
@@ -412,12 +402,7 @@ class LocalInferenceBackend:
         Shared by every bundled diarization plugin."""
         self._cancel_event.clear()
         context = mp.get_context("spawn")
-        result_queue = context.Queue()
-        process = context.Process(
-            target=entrypoint,
-            args=(worker_args, result_queue),
-        )
-        process.start()
+        process, result_queue = start_worker(context, entrypoint, worker_args)
         self._set_active(process, result_queue)
         result = DiarizationResult()
         worker_state = {'device': 'cpu' if worker_args.get('device') == 'cpu' else None,
@@ -447,15 +432,23 @@ class LocalInferenceBackend:
         return result
 
     def _next_message(self, process, result_queue, is_cancelled: CancelCallback, worker_state):
+        deadline = time.monotonic() + self.settings.worker_idle_timeout_seconds
         while True:
             if self._cancel_event.is_set() or is_cancelled():
                 self.cancel()
                 raise InferenceCancelled("Inference canceled")
             try:
                 return validate_worker_event(result_queue.get(timeout=0.1))
+            except EOFError:
+                process.join(timeout=0.2)
+                raise WorkerError.unexpected_exit(process.exitcode, worker_state)
             except pyqueue.Empty:
-                if not process.is_alive():
-                    raise WorkerError.unexpected_exit(process.exitcode, worker_state)
+                if time.monotonic() >= deadline:
+                    raise WorkerError({
+                        **worker_state, "exception_type": "WorkerTimeout",
+                        "classification": "worker_timeout",
+                        "error": f"No worker events for {self.settings.worker_idle_timeout_seconds:g} seconds",
+                    })
 
     def _set_active(self, process, result_queue) -> None:
         with self._lock:
@@ -464,25 +457,9 @@ class LocalInferenceBackend:
 
     def _cleanup(self, process, result_queue) -> None:
         try:
-            process.join(timeout=0.2)
-        except Exception:
-            pass
-        try:
-            if process.is_alive():
-                process.terminate()
-                process.join(timeout=0.2)
-        except Exception:
-            pass
-        try:
-            process.close()
-        except Exception:
-            pass
-        try:
-            result_queue.close()
-            result_queue.join_thread()
-        except Exception:
-            pass
-        with self._lock:
-            if self._process is process:
-                self._process = None
-                self._queue = None
+            stop_worker(process, result_queue)
+        finally:
+            with self._lock:
+                if self._process is process:
+                    self._process = None
+                    self._queue = None

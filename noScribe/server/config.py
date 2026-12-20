@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 import tempfile
 from dataclasses import dataclass, fields
@@ -62,6 +63,8 @@ class ServerConfig:
     terminal_job_ttl_seconds: float = 60.0
     upload_timeout_seconds: float = 3600.0
     job_timeout_seconds: float = 24 * 3600.0
+    worker_idle_timeout_seconds: float = 900.0
+    client_idle_timeout_seconds: float = 120.0
     whisper_models_dir: Path = Path("models")
     plugin_settings_dir: Path | None = None
     runtime_dir: Path = Path(tempfile.gettempdir()) / "noscribe-server"
@@ -89,9 +92,12 @@ class ServerConfig:
             "terminal_job_ttl_seconds",
             "upload_timeout_seconds",
             "job_timeout_seconds",
+            "worker_idle_timeout_seconds",
+            "client_idle_timeout_seconds",
         ):
             value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value)):
                 raise ValueError(f"{name} must be a number.")
         try:
             is_loopback = ipaddress.ip_address(self.host).is_loopback
@@ -111,6 +117,8 @@ class ServerConfig:
             "terminal_job_ttl_seconds",
             "upload_timeout_seconds",
             "job_timeout_seconds",
+            "worker_idle_timeout_seconds",
+            "client_idle_timeout_seconds",
         ):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be positive.")

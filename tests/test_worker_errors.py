@@ -1,6 +1,6 @@
 """Error classification and transport without requiring a working GPU."""
 import builtins
-from queue import Empty, Queue
+from queue import Queue
 import sys
 from types import SimpleNamespace
 
@@ -143,7 +143,7 @@ def test_parent_preserves_failure_details_and_last_state(monkeypatch, component,
         def get(self, **kwargs):
             if messages:
                 return messages.pop(0)
-            raise Empty
+            raise EOFError
 
         def close(self):
             pass
@@ -153,8 +153,7 @@ def test_parent_preserves_failure_details_and_last_state(monkeypatch, component,
 
     process = SimpleNamespace(start=lambda: None, is_alive=lambda: False,
                               exitcode=-11, join=lambda **kw: None, close=lambda: None)
-    context = SimpleNamespace(Queue=FakeQueue, Process=lambda **kw: process)
-    monkeypatch.setattr(inference.mp, 'get_context', lambda *args: context)
+    monkeypatch.setattr(inference, 'start_worker', lambda *args: (process, FakeQueue()))
     backend = inference.LocalInferenceBackend(whisper_models={'precise': 'model'})
     with pytest.raises(WorkerError) as caught:
         if component == 'whisper':

@@ -155,6 +155,8 @@ de:
   err_remote_backend_connection: 'Verbindung zum Remote-Backend „%{name}“ nicht möglich.'
   err_remote_backend_protocol: "Prüfe die Profil-URL und die Version des Servers „%{name}“. noScribe benötigt die native Dienst-URL mit /noscribe sowie HTTP-Protokoll 3 mit einer Auftragswarteschlange."
   err_remote_backend_job: 'Die Verarbeitung auf dem Remote-Backend „%{name}“ ist fehlgeschlagen.'
+  err_remote_backend_timeout: 'Zeitlimit für die Verarbeitung auf dem Remote-Backend „%{name}“ überschritten.'
+  err_local_worker_timeout: 'Der lokale Inferenzprozess hat nicht mehr reagiert und wurde beendet.'
   err_remote_backend_refresh: 'Die konfigurierten Remote-Backends konnten nicht aktualisiert werden.'
   err_unsupported_output_format: 'Fehler: Ausgabeformat "%{file_type}" wird nicht unterstützt.'
   err_no_audio_file: 'Fehler: Bitte eine Audiodatei wählen.'

@@ -901,10 +901,18 @@ def _init_app_state(app):
     except (TypeError, ValueError):
         vad_threshold = 0.5
         config['voice_activity_detection_threshold'] = '0.5'
+    try:
+        worker_idle_timeout = float(get_config('worker_idle_timeout_seconds', '900'))
+        if not 0 < worker_idle_timeout < float('inf'):
+            raise ValueError("Invalid worker idle timeout")
+    except (TypeError, ValueError):
+        worker_idle_timeout = 900
+        config['worker_idle_timeout_seconds'] = '900'
     app.worker_settings = LocalWorkerSettings(
         cpu_threads=int(number_threads),
         force_whisper_cpu=force_whisper_cpu,
         vad_threshold=vad_threshold,
+        worker_idle_timeout_seconds=worker_idle_timeout,
     )
     app.inference_backend = create_builtin_registry(
         whisper_models={
@@ -990,6 +998,8 @@ def _gui_error_message(error: BaseException, fallback: str | None = None) -> str
     seen: set[int] = set()
     while current is not None and id(current) not in seen:
         seen.add(id(current))
+        if isinstance(current, WorkerError) and current.classification == "worker_timeout":
+            return t("err_local_worker_timeout")
         if isinstance(current, InferenceWorkerError):
             message_id = current.user_message_id
             if message_id:
@@ -2444,6 +2454,7 @@ class App(ctk.CTk):
                     job.status = JobStatus.CANCELING
             self.cancel = True
             self._cancel_job_only = False
+            self.inference_backend.cancel()
             self.update_queue_table()
         except Exception:
             pass

@@ -68,6 +68,24 @@ folder path and run `python -m pytest tests/test_faster_whisper_compat.py -q`.
 
 ## Runtime and trade-offs
 
+The desktop ASR and diarization subprocesses have a 900-second idle deadline,
+configurable as `worker_idle_timeout_seconds` in the desktop `config.yml`.
+Remote workflows also have a 960-second deadline without actual inference
+events, allowing the default server-side worker deadline and cleanup to finish.
+HTTP keepalives keep the connection open but do not reset this
+deadline. Cancellation interrupts the wait, asks the server to cancel the
+job, and locally escalates from process termination to a hard kill when needed.
+Server-side deadlines are configurable in the [server documentation](../noScribe/server/README.md).
+
+On long CUDA Cohere runs, diagnose a stall using the logged start and end
+of each native inference call. If the suspect range works with a fresh
+model session, compare a long run with the upstream options
+`CRISPASR_COHERE_V2_BATCH_BEAM=0` and, separately,
+`CRISPASR_COHERE_V2_TRIM=1`. The latter releases reusable arenas between calls.
+Both are administrator-controlled environment variables. Their effectiveness
+for a particular stall and their performance impact require a long-run test
+on the affected GPU. See the [Cohere v2 runtime documentation](https://github.com/CrispStrobe/CrispASR/blob/v0.8.60/docs/architecture.md#cohere_v2).
+
 * `LocalInferenceBackend` uses the same model-based dispatch on desktop and server. One model instance serves the job. Cancellation terminates the child. Queue states, progress, segment dictionaries and structured failures use the existing protocol. The worker reports available RAM and queries GGML devices and free GPU memory. `device: auto` permits one CPU retry through the existing job logic. Use `cpu` for a hard opt-out, or `cuda`, `vulkan` or `metal` for a specific build in `plugin-settings/local-whisper.yml`. Free VRAM is an estimate, especially on integrated graphics.
 * [Cohere](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) accept Auto or ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi and zh. Auto supplies no reliable detected language code through this API. Disfluencies selects verbatim or clean. Only Whisper uses the YAML prompts, via the Whisper-specific CrispASR binding. Multilingual Whisper re-detects language per window.
 * The Session API runs Cohere's own quiet-point splitting (up to 35 seconds) and CTC/word-boundary alignment. A separate outer read limits ASR memory to windows of at most 180 seconds, cutting at a low-energy point in the final five seconds. The windows are contiguous and disjoint. Recognition can still change around cuts. Progress and partial results arrive after each outer call. Local WAV pause analysis uses ten-minute reads. Remote compressed pause audio is still decoded as one buffer.

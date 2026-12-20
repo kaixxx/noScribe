@@ -279,6 +279,27 @@ At most 50 reservations wait by default. A ready client has 30 seconds to
 begin its upload. Queued reservations must keep polling and expire when
 abandoned. Audio is not accepted while a reservation waits.
 
+The server administrator controls three independent deadlines in
+`server.yml`:
+
+- `job_timeout_seconds` (86400 by default) bounds the complete processing job.
+- `worker_idle_timeout_seconds` (900) bounds the time without a message from
+  the local inference subprocess. A timeout reports the last device and stage,
+  terminates the child and escalates to a hard kill if needed.
+- `client_idle_timeout_seconds` (120) bounds stalled uploads and result
+  delivery to a client that stops consuming events. When the server advertises
+  the `client_lease` feature, compatible clients send
+  `X-noScribe-Client-Lease: 1` on the audio upload and renew the lease via
+  the authenticated job status GET every 15 seconds during processing
+  (or more frequently for shorter configured deadlines).
+  The server cancels the job if the lease expires.
+
+Native NDJSON streams include empty keepalive lines every five seconds when
+idle. Clients skip empty lines. The reverse proxy should forward streaming
+responses without buffering. Older clients can still use the API without
+the explicit lease. The job and subprocess deadlines also apply to OpenAI
+compatible requests, whose disconnect is monitored separately.
+
 ## OpenAI-compatible transcription
 
 Use `POST /v1/audio/transcriptions` for one transcription. The native desktop

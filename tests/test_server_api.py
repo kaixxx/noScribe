@@ -290,7 +290,7 @@ def test_route_registration_and_native_model_discovery(tmp_path):
     assert client.get("/noscribe/health").json() == {"ok": True, "active_job": False}
     models = client.get("/noscribe/models").json()
     assert models["protocol_version"] == 3
-    assert set(models["features"]) == {"queued_workflows", "opus_upload"}
+    assert set(models["features"]) == {"queued_workflows", "opus_upload", "client_lease"}
     assert models["data"] == processor.list_models()
 
 
@@ -368,3 +368,55 @@ def test_cancellation_keeps_slot_until_processor_exits(tmp_path, timeout):
     cancelled.clear()
     service.cancel(first.job_id, first.token)
     assert not cancelled.is_set()
+
+
+def test_unrenewed_client_lease_releases_job(tmp_path):
+    class WaitingProcessor(FakeProcessor):
+        def process(self, job, audio_path, emit, is_cancelled):
+            while not is_cancelled():
+                threading.Event().wait(0.01)
+
+    scheduler = JobScheduler()
+    processor = WaitingProcessor()
+    service = server_api.InferenceService(
+        ServerConfig(runtime_dir=tmp_path, client_idle_timeout_seconds=0.1),
+        scheduler, processor,
+    )
+    job = scheduler.submit([JobTask("transcription", "precise")],
+                           audio_filename="one.flac", audio_size=1)
+    path = tmp_path / "one.flac"
+    path.write_bytes(b"x")
+    events = service.processing_events(scheduler.begin_upload(job.job_id, job.token),
+                                       job.token, path, client_lease=True)
+    assert list(events)[-1]["error"] == "client_timeout"
+    assert scheduler.active_job_id is None
+    assert not path.exists()
+
+
+def test_client_status_renews_lease(tmp_path):
+    import time
+    release = threading.Event()
+
+    class WaitingProcessor(FakeProcessor):
+        def process(self, job, audio_path, emit, is_cancelled):
+            while not release.wait(0.01) and not is_cancelled():
+                pass
+
+    scheduler = JobScheduler()
+    service = server_api.InferenceService(
+        ServerConfig(runtime_dir=tmp_path, client_idle_timeout_seconds=0.4),
+        scheduler, WaitingProcessor(),
+    )
+    job = scheduler.submit([JobTask("transcription", "precise")],
+                           audio_filename="one.flac", audio_size=1)
+    path = tmp_path / "one.flac"
+    path.write_bytes(b"x")
+    events = service.processing_events(scheduler.begin_upload(job.job_id, job.token),
+                                       job.token, path, client_lease=True)
+    try:
+        for _ in range(6):
+            time.sleep(0.1)
+            assert service.job_status(job.job_id, job.token).state is JobState.RUNNING
+    finally:
+        release.set()
+    assert list(events)[-1]["ok"] is True

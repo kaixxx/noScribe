@@ -229,7 +229,7 @@ def _collect(events: Iterator[dict]) -> list[TranscriptionSegment]:
     error = result.get("error") if result else None
     if error == "invalid_audio":
         raise APIError(result["diagnostics"]["reason"], code=error, param="file")
-    if error == "job_timeout":
+    if error in {"job_timeout", "worker_timeout", "client_timeout"}:
         raise APIError("Transcription timed out.", status=504, code=error)
     if error == "job_cancelled":
         raise APIError("Transcription was cancelled.", status=409, code=error)

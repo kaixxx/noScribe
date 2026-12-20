@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
+import queue
+import socket
+import time
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -32,7 +36,9 @@ from ..remote_profiles import RemoteBackendProfile
 
 NOSCRIBE_HTTP_DRIVER = "noscribe-http-v1"
 _MODEL_TIMEOUT = (3.05, 10)
-_REQUEST_TIMEOUT = (10, None)
+_REQUEST_TIMEOUT = (10, 960)
+_STREAM_IDLE_TIMEOUT = 960
+_LEASE_INTERVAL = 15
 _CANCEL_TIMEOUT = (3.05, 5)
 _QUEUE_POLL_INTERVAL = 0.5
 _UPLOAD_CHUNK_SIZE = 64 * 1024
@@ -41,9 +47,10 @@ _UPLOAD_CHUNK_SIZE = 64 * 1024
 class _CancelableUpload:
     """File-like request body that observes cancellation between chunks."""
 
-    def __init__(self, stream, cancel_event: threading.Event):
+    def __init__(self, stream, cancel_event: threading.Event, on_read=lambda: None):
         self._stream = stream
         self._cancel_event = cancel_event
+        self._on_read = on_read
 
     def read(self, size: int = -1):
         if self._cancel_event.is_set():
@@ -51,6 +58,8 @@ class _CancelableUpload:
         if size < 0 or size > _UPLOAD_CHUNK_SIZE:
             size = _UPLOAD_CHUNK_SIZE
         data = self._stream.read(size)
+        if data:
+            self._on_read()
         if self._cancel_event.is_set():
             raise InferenceCancelled("Inference canceled")
         return data
@@ -76,15 +85,11 @@ class RemoteHttpPlugin:
         self.profile = profile
         self._session = session or requests.Session()
         self._cancel_event = threading.Event()
-        self._active_lock = threading.Lock()
         self._models_lock = threading.Lock()
-        self._active_response: requests.Response | None = None
-        self._active_upload: _CancelableUpload | None = None
-        self._active_job_id: str | None = None
-        self._active_job_token: str | None = None
-        self._models, server_version, features = self._fetch_models()
+        self._models, server_version, features, self._lease_interval = self._fetch_models()
         self.supports_workflows = "queued_workflows" in features
         self.supports_opus_upload = OPUS_UPLOAD_FEATURE in features
+        self.supports_client_lease = "client_lease" in features
         capabilities = frozenset(
             capability
             for model in self._models
@@ -117,7 +122,7 @@ class RemoteHttpPlugin:
     def refresh_models(self) -> None:
         """Advertise only models confirmed by the latest discovery request."""
         try:
-            models, server_version, features = self._fetch_models()
+            models, server_version, features, lease_interval = self._fetch_models()
         except Exception:
             # Keep the profile/session for retries, but do not offer stale
             # models or workflow capabilities while the server is unavailable.
@@ -125,6 +130,7 @@ class RemoteHttpPlugin:
                 self._models = []
                 self.supports_workflows = False
                 self.supports_opus_upload = False
+                self.supports_client_lease = False
                 self.manifest = replace(self.manifest, capabilities=frozenset())
             raise
         capabilities = frozenset(
@@ -134,6 +140,8 @@ class RemoteHttpPlugin:
             self._models = models
             self.supports_workflows = "queued_workflows" in features
             self.supports_opus_upload = OPUS_UPLOAD_FEATURE in features
+            self.supports_client_lease = "client_lease" in features
+            self._lease_interval = lease_interval
             self.manifest = replace(
                 self.manifest,
                 version=server_version,
@@ -265,6 +273,8 @@ class RemoteHttpPlugin:
             })
 
         self._cancel_event.clear()
+        job_id = job_token = None
+        final_result = None
         try:
             response = self._session.post(
                 f"{self.profile.url}/jobs",
@@ -279,10 +289,6 @@ class RemoteHttpPlugin:
             admission = response.json()
             job_id = _required_response_string(admission, "job_id")
             job_token = _required_response_string(admission, "job_token")
-            with self._active_lock:
-                self._active_job_id = job_id
-                self._active_job_token = job_token
-
             state = str(admission.get("state") or "")
             while state == "queued":
                 if self._cancel_event.wait(_QUEUE_POLL_INTERVAL) or is_cancelled():
@@ -314,36 +320,13 @@ class RemoteHttpPlugin:
                 "params": {},
                 "level": "info",
             })
-            audio_stream = _CancelableUpload(path.open("rb"), self._cancel_event)
-            with self._active_lock:
-                self._active_upload = audio_stream
-            try:
-                response = self._session.post(
-                    f"{self.profile.url}/jobs/{job_id}/audio",
-                    headers={
-                        **self._job_headers(job_token),
-                        "Content-Type": content_type,
-                        "Content-Length": str(path.stat().st_size),
-                    },
-                    data=audio_stream,
-                    stream=True,
-                    timeout=_REQUEST_TIMEOUT,
-                )
-            finally:
-                with self._active_lock:
-                    if self._active_upload is audio_stream:
-                        self._active_upload = None
-                audio_stream.close()
-            self._raise_for_status(response, "Remote audio upload failed")
-            with self._active_lock:
-                self._active_response = response
-
             transcription_segments = []
             transcription_info = None
             diarization = None
             final_result = None
+            lines = self._audio_lines(path, content_type, job_id, job_token, is_cancelled)
             try:
-                for line in _iter_lines(response):
+                for line in lines:
                     if self._cancel_event.is_set() or is_cancelled():
                         self.cancel()
                         raise InferenceCancelled("Inference canceled")
@@ -376,8 +359,9 @@ class RemoteHttpPlugin:
                         final_result = self._require_success(
                             event, "Remote workflow failed"
                         )
+                        break
             finally:
-                response.close()
+                lines.close()
             if final_result is None:
                 raise InferenceWorkerError("Remote workflow ended without a result.")
             return InferenceWorkflowResult(
@@ -399,37 +383,116 @@ class RemoteHttpPlugin:
                 f"Remote workflow failed: {error}"
             ) from error
         finally:
-            with self._active_lock:
-                self._active_response = None
-                self._active_job_id = None
-                self._active_job_token = None
+            if job_id and job_token and final_result is None:
+                try:
+                    requests.delete(
+                        f"{self.profile.url}/jobs/{job_id}",
+                        headers=self._job_headers(job_token),
+                        timeout=_CANCEL_TIMEOUT,
+                    )
+                except requests.RequestException:
+                    pass
+
+    def _audio_lines(self, path, content_type, job_id, job_token, is_cancelled):
+        """Keep blocking HTTP reads off the workflow thread, including upload."""
+        messages = queue.Queue(maxsize=32)
+        stopped = threading.Event()
+        end = object()
+        active_socket = []
+        last_upload_activity = [time.monotonic()]
+        headers = {
+            **self._job_headers(job_token),
+            "Content-Type": content_type,
+            "Content-Length": str(path.stat().st_size),
+        }
+        lease = self.supports_client_lease
+        if lease:
+            headers["X-noScribe-Client-Lease"] = "1"
+        url = f"{self.profile.url}/jobs/{job_id}"
+
+        def publish(value):
+            while not stopped.is_set():
+                try:
+                    messages.put(value, timeout=0.1)
+                    return
+                except queue.Full:
+                    continue
+
+        def read():
+            try:
+                def upload_progress():
+                    last_upload_activity[0] = time.monotonic()
+
+                upload = _CancelableUpload(path.open("rb"), stopped, upload_progress)
+                try:
+                    with self._session.post(url + "/audio", headers=headers, data=upload,
+                                            stream=True, timeout=_REQUEST_TIMEOUT) as response:
+                        upload.close()
+                        connection = getattr(response.raw, "connection", None)
+                        active_socket.append(getattr(connection, "sock", None))
+                        self._raise_for_status(response, "Remote audio upload failed")
+                        for line in _iter_lines(response):
+                            if stopped.is_set():
+                                break
+                            publish(line)
+                finally:
+                    upload.close()
+            except Exception as error:
+                publish(error)
+            finally:
+                publish(end)
+
+        reader = threading.Thread(target=read, name="noscribe-http-reader", daemon=True)
+        reader.start()
+        deadline = time.monotonic() + _STREAM_IDLE_TIMEOUT
+        next_lease = time.monotonic() + self._lease_interval
+        try:
+            while True:
+                if self._cancel_event.is_set() or is_cancelled():
+                    raise InferenceCancelled("Inference canceled")
+                now = time.monotonic()
+                if now >= max(deadline, last_upload_activity[0] + _STREAM_IDLE_TIMEOUT):
+                    raise InferenceWorkerError("No remote inference events for "
+                                               f"{_STREAM_IDLE_TIMEOUT} seconds.",
+                                               user_message_id="err_remote_backend_timeout",
+                                               user_message_params={"name": self.profile.name})
+                if lease and now >= next_lease:
+                    status = requests.get(url, headers=self._job_headers(job_token),
+                                          timeout=_CANCEL_TIMEOUT)
+                    self._raise_for_status(status, "Remote job heartbeat failed")
+                    if status.json().get("state") in {"completed", "failed", "cancelled", "expired"}:
+                        lease = False
+                    next_lease = time.monotonic() + self._lease_interval
+                try:
+                    value = messages.get(timeout=min(0.1, self._lease_interval / 2) if lease else 0.1)
+                except queue.Empty:
+                    continue
+                if value is end:
+                    return
+                if isinstance(value, Exception):
+                    raise value
+                if value:
+                    deadline = time.monotonic() + _STREAM_IDLE_TIMEOUT
+                yield value
+        finally:
+            stopped.set()
+            # The reader owns its socket and response. Closing a response from
+            # another thread may wait on the very read we are trying to cancel.
+            if active_socket and active_socket[0] is not None and reader.is_alive():
+                try:
+                    active_socket[0].shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            reader.join(timeout=0.2)
 
     def cancel(self) -> None:
         self._cancel_event.set()
-        with self._active_lock:
-            response = self._active_response
-            upload = self._active_upload
-            job_id = self._active_job_id
-            job_token = self._active_job_token
-        if upload is not None:
-            upload.close()
-        if job_id and job_token:
-            try:
-                requests.delete(
-                    f"{self.profile.url}/jobs/{job_id}",
-                    headers=self._job_headers(job_token),
-                    timeout=_CANCEL_TIMEOUT,
-                )
-            except requests.RequestException:
-                pass
-        if response is not None:
-            response.close()
 
     def close(self) -> None:
         self.cancel()
         self._session.close()
 
-    def _fetch_models(self) -> tuple[tuple[ModelDescriptor, ...], str, frozenset[str]]:
+    def _fetch_models(self) -> tuple[tuple[ModelDescriptor, ...], str, frozenset[str], float]:
         try:
             response = self._session.get(
                 f"{self.profile.url}/models",
@@ -508,10 +571,15 @@ class RemoteHttpPlugin:
             ))
         if not models:
             raise InferenceWorkerError("Remote server offers no supported inference models.")
+        lease_interval = payload.get("client_lease_interval_seconds", _LEASE_INTERVAL)
+        if (isinstance(lease_interval, bool) or not isinstance(lease_interval, (float, int))
+                or not math.isfinite(lease_interval) or lease_interval <= 0):
+            raise self._incompatible_server("Invalid client lease interval.")
         return (
             tuple(models),
             str(payload.get("server_version") or "unknown"),
             frozenset(raw_features),
+            min(float(lease_interval), _LEASE_INTERVAL),
         )
 
     def _headers(self) -> dict[str, str]:
@@ -533,7 +601,9 @@ class RemoteHttpPlugin:
             raise InferenceWorkerError(
                 message,
                 event.get("trace"),
-                user_message_id="err_remote_backend_job",
+                user_message_id=("err_remote_backend_timeout"
+                                 if event.get("error") in {"job_timeout", "worker_timeout", "client_timeout"}
+                                 else "err_remote_backend_job"),
                 user_message_params={"name": self.profile.name},
             )
         return event

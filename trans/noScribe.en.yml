@@ -161,6 +161,8 @@ en:
   err_remote_backend_connection: "Could not connect remote backend '%{name}'."
   err_remote_backend_protocol: "Check the profile URL and version of server '%{name}'. noScribe requires the native /noscribe URL and HTTP protocol 3 with queued jobs."
   err_remote_backend_job: "Processing failed on remote backend '%{name}'."
+  err_remote_backend_timeout: "Processing on remote backend '%{name}' timed out."
+  err_local_worker_timeout: "The local inference worker stopped responding and was terminated."
   err_remote_backend_refresh: 'Could not update the configured remote backends.'
   err_no_audio_file: 'Error: Please select an audio file.'
   err_no_transcript_file: 'Error: Please choose a filename for the finished transcript.'

@@ -80,6 +80,7 @@ def whisper_proc_entrypoint(args: dict, q):
                 previous = ""
                 seconds = 30 if custom or multilingual else 180
                 for offset, pcm in windows(source, seconds):
+                    log(f"CrispASR: decoding audio {offset:.2f}–{offset + len(pcm) / RATE:.2f} s")
                     if whisper:
                         language, text, words = whisper_decode(
                             model, pcm, None if multilingual else language, args, status)
@@ -115,8 +116,9 @@ def whisper_proc_entrypoint(args: dict, q):
         q.put(failure)
 
 
-def pause_worker(path, threshold, pipe):
+def pause_worker(args, queue):
     """Run Silero separately, including for remotely transcribed uploads."""
+    path, threshold = args
     try:
         import crispasr
         from .asr_assets import VAD_PATH
@@ -131,6 +133,7 @@ def pause_worker(path, threshold, pipe):
             for span in spans:
                 chunks.append(dict(start=round((offset + span.start) * RATE),
                                    end=round((offset + span.end) * RATE)))
+            queue.put(None)
 
         if Path(path).suffix.lower() == ".wav":
             with soundfile.SoundFile(path) as source:
@@ -141,32 +144,34 @@ def pause_worker(path, threshold, pipe):
             samples = crispasr.load_audio(str(path)).samples
             duration = len(samples) / RATE
             detect(0, samples)
-        pipe.send((duration, chunks))
+        queue.put((duration, chunks))
     except Exception as error:
-        pipe.send(str(error))
-    finally:
-        pipe.close()
+        queue.put(str(error))
 
 
 def pause_boundaries(path, threshold, cancelled):
     import multiprocessing as mp
+    import queue
+    import time
+    from .worker_channel import start_worker, stop_worker
     context = mp.get_context("spawn")
-    reader, writer = context.Pipe(duplex=False)
-    process = context.Process(target=pause_worker, args=(path, threshold, writer))
-    process.start()
-    writer.close()
+    process, channel = start_worker(context, pause_worker, (path, threshold))
     try:
-        with reader:
-            while not reader.poll(0.2):
-                if cancelled():
-                    raise InterruptedError("VAD cancelled")
-            result = reader.recv()
+        deadline = time.monotonic() + 900
+        while True:
+            if cancelled():
+                raise InterruptedError("VAD cancelled")
+            try:
+                result = channel.get(timeout=0.2)
+            except queue.Empty:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Pause detection did not respond for 900 seconds")
+                continue
+            if result is None:
+                deadline = time.monotonic() + 900
+                continue
             if isinstance(result, str):
                 raise RuntimeError(result)
             return result
     finally:
-        process.join(timeout=0.5)
-        if process.is_alive():
-            process.terminate()
-            process.join()
-        process.close()
+        stop_worker(process, channel)
