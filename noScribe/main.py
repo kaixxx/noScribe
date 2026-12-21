@@ -88,6 +88,7 @@ from .plugins.remote_profiles import (
     save_remote_profile,
 )
 from .tkHyperlinkManager import HyperlinkManager
+from .ui_tasks import LogAppend, UiTaskQueue
 from .worker_errors import WorkerError, WorkerRetryError
 
 if platform.system() == "Darwin": # = MAC
@@ -882,12 +883,13 @@ def _init_app_state(app):
     # If True, cancel only the currently running job (triggered from queue row "X")
     app._cancel_job_only = False
     app.current_progress = -1
+    app._queued_progress = -1
     # Track background activity for robust shutdown
     app._worker_threads = []
     app._ffmpeg_proc = None
     app._shutting_down = False
     app._ui_thread_id = get_ident()
-    app._ui_tasks = pyqueue.Queue()
+    app._ui_tasks = UiTaskQueue()
     app._remote_model_refresh_in_progress = False
     app._remote_model_refresh_pending = False
     app._remote_models_refreshed_at = float('-inf')
@@ -1490,7 +1492,10 @@ class App(ctk.CTk):
     def _drain_ui_tasks(self):
         if self._shutting_down:
             return
-        while True:
+        deadline = time.monotonic() + 0.012
+        # A fast remote worker can continuously enqueue new work. Yield to
+        # Tk's event loop even when the queue never becomes empty.
+        for _ in range(32):
             try:
                 callback = self._ui_tasks.get_nowait()
             except pyqueue.Empty:
@@ -1499,7 +1504,10 @@ class App(ctk.CTk):
                 callback()
             except Exception:
                 logger.exception("Error handling a UI task")
-        self.after(20, self._drain_ui_tasks)
+            if self._shutting_down or time.monotonic() >= deadline:
+                break
+        if not self._shutting_down:
+            self.after(20 if self._ui_tasks.empty() else 5, self._drain_ui_tasks)
 
     def refresh_remote_models(self, *, force: bool = False) -> None:
         """Refresh remote model catalogs without blocking the Tk event loop."""
@@ -2663,9 +2671,12 @@ class App(ctk.CTk):
             if not getattr(self, '_headless', False):
                 # partial binds the text now: the file part below rewrites txt,
                 # and from a worker thread this runs later, on the UI thread.
-                self._dispatch_ui(
-                    partial(self._append_log_text, txt, tags, link, tb, where)
-                )
+                if txt and not tags and not link and not tb:
+                    self._dispatch_ui(LogAppend(self._append_log_text, txt, where))
+                else:
+                    self._dispatch_ui(
+                        partial(self._append_log_text, txt, tags, link, tb, where)
+                    )
 
         # Handle file logging if requested
         if where != 'screen' and self.log_file and not self.log_file.closed:
@@ -2935,9 +2946,6 @@ class App(ctk.CTk):
         """ Update state of the progress bar """
         if getattr(self, '_headless', False):
             return
-        if get_ident() != self._ui_thread_id:
-            self._dispatch_ui(lambda: self.set_progress(step, value, speaker_detection))
-            return
         progr = -1
         if step == 1:
             progr = value * 0.05 / 100
@@ -2955,6 +2963,17 @@ class App(ctk.CTk):
         if progr >= 1:
             progr = 0.99 # whisper sometimes still needs some time to finish even if the progress is already at 100%. This can be confusing, so we never go above 99%...
 
+        if get_ident() != self._ui_thread_id:
+            # Discard redundant updates before they enter the GUI queue.
+            if abs(progr - self._queued_progress) < 0.01:
+                return
+            self._queued_progress = progr
+            self._dispatch_ui(partial(self._apply_progress, progr))
+            return
+        self._queued_progress = progr
+        self._apply_progress(progr)
+
+    def _apply_progress(self, progr):
         if abs(progr - self.current_progress) < 0.01:
             # stop updating progress bars if the change is less than 1% (0.01)
             return

@@ -1,5 +1,4 @@
 import io
-import queue
 import threading
 
 import pytest
@@ -17,7 +16,8 @@ def _app_stub():
     app._headless = False
     app._shutting_down = False
     app._ui_thread_id = threading.get_ident()
-    app._ui_tasks = queue.Queue()
+    app._ui_tasks = main.UiTaskQueue()
+    app._queued_progress = -1
     return app
 
 
@@ -46,6 +46,48 @@ def test_main_thread_ui_work_runs_immediately():
 
     assert called_on == [app._ui_thread_id]
     assert app._ui_tasks.empty()
+
+
+def test_drain_yields_even_with_continuously_queued_work():
+    app = _app_stub()
+    scheduled = []
+    app.after = lambda delay, callback: scheduled.append((delay, callback))
+    handled = []
+
+    def task():
+        handled.append(1)
+        if len(handled) < 100:
+            app._ui_tasks.put(task)
+
+    app._ui_tasks.put(task)
+    app._drain_ui_tasks()
+    assert 0 < len(handled) <= 32
+    assert not app._ui_tasks.empty()
+    assert scheduled == [(5, app._drain_ui_tasks)]
+    while not app._ui_tasks.empty():
+        app._drain_ui_tasks()
+    assert len(handled) == 100
+    assert scheduled[-1] == (20, app._drain_ui_tasks)
+
+
+def test_redundant_progress_is_filtered_before_gui_dispatch():
+    app = _app_stub()
+    applied = []
+    app._apply_progress = applied.append
+
+    def produce():
+        for value in (10, 10.1, 10.2, 20, 20.1):
+            for _ in range(100):
+                app.set_progress(3, value)
+        app.set_progress(0, 0)
+
+    worker = threading.Thread(target=produce)
+    worker.start()
+    worker.join()
+    assert not applied
+    while not app._ui_tasks.empty():
+        app._ui_tasks.get_nowait()()
+    assert applied == pytest.approx([0.145, 0.24, -1])
 
 
 def test_log_stop_button_can_cancel_audio_conversion_before_progress():
@@ -174,6 +216,7 @@ class _FakeLogTextbox:
 
     def __init__(self):
         self.text = ""
+        self.insertions = 0
 
     def winfo_exists(self):
         return True
@@ -190,6 +233,7 @@ class _FakeLogTextbox:
 
     def insert(self, index, txt, tags=None):
         self.text += txt
+        self.insertions += 1
 
     def yview_moveto(self, fraction):
         pass
@@ -218,6 +262,45 @@ def test_progress_lines_from_worker_replace_each_other():
         app._ui_tasks.get_nowait()()
 
     assert app.log_textbox.text == "Speaker identification\nsegmentation: 20%"
+
+
+def test_transcript_bursts_batch_screen_writes_without_losing_log_order(capsys):
+    app = _app_stub()
+    app.log_file = io.StringIO()
+    app.log_len = 0
+    app.log_textbox = _FakeLogTextbox()
+
+    def produce():
+        for _ in range(100):
+            app.log("Ja, ", where="screen")
+        app.logn("warning", tags="error")
+        app.logr("processing", where="screen")
+        for _ in range(100):
+            app.log("Nein, ", where="screen")
+
+    worker = threading.Thread(target=produce)
+    worker.start()
+    worker.join()
+    assert app.log_textbox.text == ""
+    while not app._ui_tasks.empty():
+        app._ui_tasks.get_nowait()()
+    assert app.log_textbox.text == "Ja, " * 100 + "warning\nprocessing\n" + "Nein, " * 100
+    assert app.log_textbox.insertions < 10
+    assert app.log_file.getvalue() == "ERROR: warning\n"
+    console = capsys.readouterr().out
+    assert console.count("Ja, ") == 100
+    assert console.count("Nein, ") == 100
+
+
+def test_log_batches_have_a_size_limit():
+    tasks = main.UiTaskQueue()
+    for _ in range(500):
+        tasks.put(main.LogAppend(str, "x" * 100, "screen"))
+    sizes = []
+    while not tasks.empty():
+        sizes.append(tasks.get_nowait().length)
+    assert max(sizes) <= 2048
+    assert sum(sizes) == 50000
 
 
 def test_log_message_after_live_progress_starts_a_new_line(capsys):
