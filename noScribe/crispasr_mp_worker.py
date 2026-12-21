@@ -49,6 +49,7 @@ def whisper_proc_entrypoint(args: dict, q):
         import crispasr
         import soundfile
         from .asr_runtime import RATE, configure, native_diagnostics, segments, select_device, windows
+        from .asr_boundaries import commit_prefix
 
         path = Path(args["model_path"])
         requested = args.get("device") or "auto"
@@ -88,7 +89,13 @@ def whisper_proc_entrypoint(args: dict, q):
                 warned = False
                 previous = args.get("resume_previous", "")
                 seconds = 30 if custom or multilingual else 180
-                for offset, pcm in windows(source, seconds):
+                extended = False
+                while source.tell() < len(source):
+                    start_sample = source.tell()
+                    offset, pcm = next(windows(source, 240 if extended else seconds))
+                    end_sample = source.tell()
+                    window_parts = []
+                    window_previous = previous
                     log(f"CrispASR: decoding audio {offset:.2f}–{offset + len(pcm) / RATE:.2f} s", "debug")
                     if whisper:
                         language, text, words = whisper_decode(
@@ -110,7 +117,7 @@ def whisper_proc_entrypoint(args: dict, q):
                             q.put(failure)
                             return
                     for text, words, native in results:
-                        if previous and text and not text[0].isspace() and not previous.isspace():
+                        if window_previous and text and not text[0].isspace() and not window_previous.isspace():
                             if language not in {"zh", "ja"} and not ("\u3000" <= text[0] <= "\u9fff"):
                                 text = " " + text
                         try:
@@ -125,7 +132,28 @@ def whisper_proc_entrypoint(args: dict, q):
                             parts = [dict(text=text, start=offset + native.start,
                                           end=offset + native.end, words=[])]
                         for part in parts:
-                            previous = part["text"][-1]
+                            window_previous = part["text"][-1]
+                            window_parts.append(part)
+                    if not custom:
+                        window_parts, next_sample, reason = commit_prefix(
+                            window_parts, start_sample, end_sample,
+                            end_sample == len(source), extended, language)
+                        if next_sample is None:
+                            source.seek(start_sample)
+                            extended = True
+                            log("No safe sentence boundary. Extending the ASR window.", "debug")
+                            continue
+                        source.seek(next_sample)
+                        if reason:
+                            log(reason, "warn")
+                    extended = False
+                    if window_parts:
+                        previous = window_parts[-1]["text"][-1]
+                        # Temporary visual marker for inspecting outer window boundaries.
+                        window_parts[-1]["text"] += " |"
+                        if window_parts[-1].get("words"):
+                            window_parts[-1]["words"][-1]["word"] += " |"
+                        for part in window_parts:
                             q.put(dict(type="segment", segment=part))
                     q.put(dict(type="progress", pct=100 * source.tell() / len(source)))
         q.put(dict(type="result", ok=True, info=dict(duration=duration, sample_rate=RATE,

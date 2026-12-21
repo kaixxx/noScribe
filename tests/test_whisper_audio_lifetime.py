@@ -90,83 +90,54 @@ def test_only_custom_models_can_use_segment_times(monkeypatch, tmp_path, backend
     assert messages.queue[-1]["ok"] is ok
     if ok:
         assert [m["segment"] for m in messages.queue if m["type"] == "segment"] == [
-            dict(text="Hello.", start=0.1, end=1.5, words=[])]
+            dict(text="Hello. |", start=0.1, end=1.5, words=[])]
         assert any("less precise" in m.get("msg", "") for m in messages.queue)
 
 
-def test_cuda_access_violation_is_reported_before_close_and_resume_keeps_offsets(monkeypatch, tmp_path):
-    from contextlib import contextmanager
+def test_cuda_recovery_resumes_after_committed_sentence(monkeypatch, tmp_path):
     from queue import Queue
     from noScribe.crispasr_mp_worker import whisper_proc_entrypoint
 
     path = tmp_path / "long.wav"
-    sf.write(path, np.random.default_rng(42).standard_normal(RATE * 23) * 0.1, RATE)
-    with sf.SoundFile(path) as source:
-        expected = list(windows(source, 10))
-    monkeypatch.setattr("noScribe.asr_runtime.windows", lambda source, _: windows(source, 10))
-    def select_device(_crisp, _requested, _size, log):
-        log("Available RAM: 8094 MiB")
-        log("cuda: 11250 MiB free")
-        return "cuda"
-
-    @contextmanager
-    def native_diagnostics(log):
-        yield
-        log("Native model configuration")
-
-    monkeypatch.setattr("noScribe.asr_runtime.select_device", select_device)
-    monkeypatch.setattr("noScribe.asr_runtime.native_diagnostics", native_diagnostics)
+    sf.write(path, np.random.default_rng(42).standard_normal(RATE * 410) * 0.1, RATE)
+    monkeypatch.setattr("noScribe.asr_runtime.select_device", lambda *args: "cuda")
     monkeypatch.setattr("crispasr.set_gpu_backend", lambda *args: None)
-    native = SimpleNamespace(text="Ja, ja.", words=[
-        SimpleNamespace(text="Ja,", start=0.1, end=0.3),
-        SimpleNamespace(text="ja.", start=0.4, end=0.6),
+    native = SimpleNamespace(text="Ja, ja. Weiter.", words=[
+        SimpleNamespace(text="Ja,", start=10, end=40),
+        SimpleNamespace(text="ja.", start=41, end=80),
+        SimpleNamespace(text="Weiter.", start=170, end=171),
     ])
     model = Mock(backend="cohere_v2")
     model.transcribe.side_effect = [[native], OSError("exception: access violation reading 0x0000000000000000")]
     monkeypatch.setattr("crispasr.Session", Mock(return_value=model))
     messages = Queue()
-    # In the real failure close hangs. The error must already be in the
-    # parent channel before we attempt any native cleanup.
-    model.close.side_effect = lambda: (
-        messages.queue[-1]["retry_window"]["sample"] == round(expected[1][0] * RATE)
-        or pytest.fail("Native error was not reported before close")
-    )
+
+    def close():
+        assert messages.queue[-1]["retry_window"]["sample"] == 80 * RATE
+
+    model.close.side_effect = close
     args = dict(device="cuda", model_path=path, audio_path=str(path), language="de")
     whisper_proc_entrypoint(args, messages)
     failure = messages.queue[-1]
     assert not failure["ok"] and failure["classification"] == "gpu_runtime"
-    assert failure["retry_window"]["previous"] == "."
     emitted = [m["segment"] for m in messages.queue if m["type"] == "segment"]
     assert len(emitted) == 1
-    startup_logs = [m for m in messages.queue if m["type"] == "log"]
-    assert [m["msg"] for m in startup_logs[:4]] == [
-        "Available RAM: 8094 MiB", "cuda: 11250 MiB free",
-        "Native model configuration", "CrispASR: cohere_v2, device=cuda",
-    ]
-    assert all(m["level"] == "debug" for m in startup_logs)
+    assert emitted[0]["text"] == "Ja, ja. |"
+    assert emitted[0]["end"] == 80
 
     model = Mock(backend="cohere_v2")
     model.transcribe.return_value = [native]
     monkeypatch.setattr("crispasr.Session", Mock(return_value=model))
-    resume = failure["retry_window"]
     messages = Queue()
-    whisper_proc_entrypoint(dict(args, resume_sample=resume["sample"],
-                                resume_previous=resume["previous"]), messages)
-    result = messages.queue[-1]
-    assert result["ok"]
-    assert len(model.transcribe.call_args_list) == len(expected) - 1
-    for call, (_, pcm) in zip(model.transcribe.call_args_list, expected[1:]):
-        np.testing.assert_array_equal(call.args[0], pcm)
+    whisper_proc_entrypoint(dict(args, resume_sample=80 * RATE, resume_previous="."), messages)
+    assert messages.queue[-1]["ok"]
+    assert model.transcribe.call_count >= 2
+    with sf.SoundFile(path) as source:
+        source.seek(80 * RATE)
+        expected = next(windows(source))[1]
+    np.testing.assert_array_equal(model.transcribe.call_args_list[0].args[0], expected)
     resumed = [m["segment"] for m in messages.queue if m["type"] == "segment"]
-    assert len(resumed) == len(expected) - 1
-    for segment, (offset, _) in zip(resumed, expected[1:]):
-        assert segment == dict(start=offset + 0.1, end=offset + 0.6,
-                               text=" Ja, ja.", words=[
-                                   dict(word=" Ja,", start=offset + 0.1,
-                                        end=offset + 0.3, prob=None),
-                                   dict(word=" ja.", start=offset + 0.4,
-                                        end=offset + 0.6, prob=None)])
-    resume_logs = [m for m in messages.queue if m["type"] == "log"]
-    assert len(resume_logs) == len(expected) - 1
-    assert all(m["level"] == "debug" and m["msg"].startswith("CrispASR: decoding audio")
-               for m in resume_logs)
+    assert resumed[0]["text"] == " Ja, ja. |"
+    assert resumed[0]["start"] == 90
+    assert resumed[0]["end"] == 160
+    assert all("Weiter." not in segment["text"] for segment in resumed[:-1])

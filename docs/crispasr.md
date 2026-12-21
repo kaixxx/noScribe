@@ -68,6 +68,25 @@ folder path and run `python -m pytest tests/test_faster_whisper_compat.py -q`.
 
 ## Runtime and trade-offs
 
+Cohere and Whisper now retain the uncertain end of each outer audio window.
+SentenceX selects the last internal sentence boundary whose last word ends
+at least ten seconds before the window's end. Only that prefix is emitted.
+The next call starts at the last committed word's end and re-decodes the
+remaining audio with more context. The final window emits all remaining text.
+If there is no suitable sentence boundary, the worker retries up to 240 seconds.
+It then prefers a word boundary with a gap of at least 300 ms, falling back to
+an advancing word boundary with a warning. A window with no recognized text
+advances normally. Custom backends retain their existing window policy.
+CUDA recovery resumes at the last committed audio position. This is a bounded
+context strategy and still depends on the accuracy of the model's word times.
+
+A 400-second German interview excerpt was checked on Windows CPU with Nano
+Q8_0, Cohere 2B Q5_K and Whisper large-v3-turbo. Both reported transition
+problems (the 5-D-Mark record and the Waldbuehne sentence) were absent in these
+runs. Word ordering, absolute times, text/word agreement and committed progress
+were checked. Long recordings and the revised boundaries on CUDA still need
+validation on the affected server.
+
 The desktop ASR and diarization subprocesses have a 900-second idle deadline,
 configurable as `worker_idle_timeout_seconds` in the desktop `config.yml`.
 Remote workflows also have a 960-second deadline without actual inference
@@ -106,7 +125,7 @@ error handling. This recovery requires validation on the affected CUDA host.
 
 * `LocalInferenceBackend` uses the same model-based dispatch on desktop and server. One model instance serves the job. Cancellation terminates the child. Queue states, progress, segment dictionaries and structured failures use the existing protocol. The worker reports available RAM and queries GGML devices and free GPU memory. `device: auto` permits one CPU retry through the existing job logic. Use `cpu` for a hard opt-out, or `cuda`, `vulkan` or `metal` for a specific build in `plugin-settings/local-whisper.yml`. Free VRAM is an estimate, especially on integrated graphics.
 * [Cohere](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) accept Auto or ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi and zh. Auto supplies no reliable detected language code through this API. Disfluencies selects verbatim or clean. Only Whisper uses the YAML prompts, via the Whisper-specific CrispASR binding. Multilingual Whisper re-detects language per window.
-* The Session API runs Cohere's own quiet-point splitting (up to 35 seconds) and CTC/word-boundary alignment. A separate outer read limits ASR memory to windows of at most 180 seconds, cutting at a low-energy point in the final five seconds. The windows are contiguous and disjoint. Recognition can still change around cuts. Progress and partial results arrive after each outer call. Local WAV pause analysis uses ten-minute reads. Remote compressed pause audio is still decoded as one buffer.
+* The Session API runs Cohere's own quiet-point splitting (up to 35 seconds) and CTC/word-boundary alignment. The outer read normally uses up to 180 seconds and may extend to 240 seconds when no suitable sentence boundary is found. Audio after the committed sentence is re-read in the next window. Recognition can still change around cuts. Progress follows the committed audio position. Local WAV pause analysis uses ten-minute reads. Remote compressed pause audio is still decoded as one buffer.
 * Silero adjusts pauses separately. Avoid pre-filtering Cohere until an annotated comparison demonstrates a benefit for quiet speech. Whisper retains native VAD. Word times in seconds are shifted by the read offset exactly once. The existing writer adds the actual media offset of a converted clip. SentenceX uses lossless word spans. Confidence stays null because the binding can substitute 1.0 for missing probabilities.
 * [Native loop handling](https://github.com/CrispStrobe/CrispASR/blob/v0.8.60/docs/validation/issue674-loops-beyond-beam5.md) can retry a suspect greedy decode at beam 5 and subdivide persistent loops. noScribe applies no repetition filter. Inspect genuine extended repetitions and false starts when validating a release.
 
