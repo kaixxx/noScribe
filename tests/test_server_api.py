@@ -142,8 +142,12 @@ def test_api_reports_failure_metadata_without_worker_messages(tmp_path, monkeypa
             "classification": "other",
         },
     }
-    assert "private filesystem traceback" in caplog.text
-    assert "private filename and audio details" in caplog.text
+    assert "private filesystem traceback" not in caplog.text
+    assert "private filename and audio details" not in caplog.text
+    record = next(record.audit for record in caplog.records
+                  if getattr(record, "audit", {}).get("event") == "processing_failed")
+    assert record["exception_type"] == "builtins.MemoryError"
+    assert record["device"] == "cuda"
 
 
 def test_api_does_not_accept_upload_until_job_reaches_front(tmp_path):

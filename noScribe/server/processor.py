@@ -81,6 +81,7 @@ class RegistryWorkflowProcessor:
     ) -> None:
         wav_path: Path | None = None
         try:
+            emit(dict(type="log", level="debug", msg="Worker state: stage=audio_conversion device=cpu"))
             # Decode the transport once for both workers, using the same PCM
             # format as the local desktop pipeline.
             if audio_path.suffix == OPENAI_AUDIO_SUFFIX:
@@ -89,7 +90,9 @@ class RegistryWorkflowProcessor:
                     audio_path, wav_path, self._max_audio_seconds, is_cancelled
                 )
             else:
-                self._audio_validator(audio_path, self._max_audio_seconds)
+                duration = self._audio_validator(audio_path, self._max_audio_seconds)
+                if isinstance(duration, (int, float)):
+                    emit(dict(type="log", level="debug", msg=f"Audio duration: {duration:.3f} s"))
                 wav_path = audio_path.with_suffix(".wav")
                 if self._wav_converter is None:
                     _convert_to_wav(audio_path, wav_path, is_cancelled)

@@ -389,6 +389,7 @@ class LocalInferenceBackend:
                 message_type = message.get("type") if isinstance(message, dict) else None
                 if message_type == "state":
                     worker_state = {'device': message.get('device'), 'stage': message.get('stage')}
+                    on_log("debug", f"Worker state: stage={worker_state['stage']} device={worker_state['device'] or 'unknown'}")
                 elif message_type == "log":
                     on_log(message.get("level", "info"), str(message.get("msg", "")))
                 elif message_type == "status":
@@ -433,6 +434,7 @@ class LocalInferenceBackend:
                 message_type = message.get("type") if isinstance(message, dict) else None
                 if message_type == "state":
                     worker_state = {'device': message.get('device'), 'stage': message.get('stage')}
+                    on_log("debug", f"Worker state: stage={worker_state['stage']} device={worker_state['device'] or 'unknown'}")
                 elif message_type == "log":
                     on_log(message.get("level", "info"), str(message.get("msg", "")))
                 elif message_type == "progress":

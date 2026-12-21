@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import asyncio
 import logging
+import math
+import re
 import os
 import queue
 import tempfile
@@ -23,6 +25,7 @@ from ..http_api_protocol import (
     OPUS_UPLOAD_FEATURE,
 )
 from ..worker_errors import WorkerError, WorkerRetryError
+from . import audit
 from .config import ServerConfig
 from .jobs import (
     InvalidJobState,
@@ -150,6 +153,8 @@ class InferenceService:
         except OSError as error:
             # begin_upload owns the sole processing slot.  Release it even if
             # the runtime filesystem is full or otherwise unavailable.
+            audit.write("upload_failed", job_id=snapshot.job_id, user_id=snapshot.user_id,
+                        **audit.failure(error))
             self.scheduler.cancel(snapshot.job_id, token)
             self.scheduler.finish_cancel(snapshot.job_id, token)
             raise HTTPException(
@@ -186,8 +191,12 @@ class InferenceService:
                     stream.write(chunk)
             if received != snapshot.audio_size:
                 raise HTTPException(400, "Upload size differs from the reservation.")
+            audit.write('upload_completed', job_id=snapshot.job_id, user_id=snapshot.user_id,
+                        audio_bytes=received, elapsed_seconds=round(time.monotonic() - started, 3))
             return path
-        except BaseException:
+        except BaseException as error:
+            audit.write("upload_failed", job_id=snapshot.job_id, user_id=snapshot.user_id,
+                        **audit.failure(error))
             path.unlink(missing_ok=True)
             self.scheduler.cancel(snapshot.job_id, token)
             self.scheduler.finish_cancel(snapshot.job_id, token)
@@ -231,6 +240,8 @@ class InferenceService:
         finished = threading.Event()
         watchdog_stop = threading.Event()
         client_timeout = threading.Event()
+        processing_started = time.monotonic()
+        task_started = {}
         with self._lock:
             if self.scheduler.get(snapshot.job_id, token, renew=False).state is JobState.CANCELING:
                 cancel_event.set()
@@ -239,8 +250,55 @@ class InferenceService:
                 self._client_activity[snapshot.job_id] = time.monotonic()
 
         def emit(event: dict) -> None:
-            if event.get("type") == "log" and str(event.get("msg", "")).startswith("CrispASR: decoding audio"):
-                logger.info("%s: %s", snapshot.job_id, event["msg"])
+            kind = event.get("type")
+            details = {}
+            if kind in {"task_started", "task_result"}:
+                details["operation"] = event.get("operation")
+                details["task_index"] = event.get("task_index")
+                task_key = (event.get("operation"), event.get("task_index"))
+                if kind == "task_started":
+                    details["retry"] = bool(event.get("retry"))
+                    task_started[task_key] = time.monotonic()
+                elif task_key in task_started:
+                    details["elapsed_seconds"] = round(time.monotonic() - task_started.pop(task_key), 3)
+                info = event.get("info") or {}
+                if (isinstance(info.get("duration"), (int, float))
+                        and math.isfinite(info["duration"])):
+                    details["audio_seconds"] = round(info["duration"], 3)
+            elif kind == "log":
+                message = str(event.get("msg", ""))
+                chunk = re.fullmatch(r"CrispASR: decoding audio (\d+\.\d+)–(\d+\.\d+) s", message)
+                state = re.fullmatch(r"Worker state: stage=([a-z_]+) device=([a-z0-9_]+)", message)
+                duration = re.fullmatch(r"Audio duration: (\d+\.\d+) s", message)
+                memory = re.fullmatch(r"Available RAM: (\d+) MiB, weights: (\d+) MiB", message)
+                gpu_memory = re.fullmatch(r"(cuda|metal|vulkan): (\d+) MiB free", message)
+                recovery = re.match(r"CrispASR CUDA access violation at (\d+\.\d+) s", message)
+                if chunk:
+                    kind = "audio_window"
+                    details = dict(start_seconds=float(chunk[1]), end_seconds=float(chunk[2]))
+                elif state:
+                    kind = "worker_state"
+                    details = dict(stage=state[1], device=state[2])
+                elif duration:
+                    kind = "audio_decoded"
+                    details = dict(audio_seconds=float(duration[1]))
+                elif memory:
+                    kind = "worker_memory"
+                    details = dict(available_ram_mib=int(memory[1]), weights_mib=int(memory[2]))
+                elif gpu_memory:
+                    kind = "worker_gpu_memory"
+                    details = dict(device=gpu_memory[1], available_vram_mib=int(gpu_memory[2]))
+                elif recovery:
+                    kind = "worker_recovery"
+                    details = dict(device="cuda", position_seconds=float(recovery[1]))
+                elif message == "GPU inference failed; retrying this task once on CPU.":
+                    kind = "cpu_retry"
+                else:
+                    kind = None
+            else:
+                kind = None
+            if kind:
+                audit.write(kind, job_id=snapshot.job_id, user_id=snapshot.user_id, **details)
             deadline = time.monotonic() + self.config.client_idle_timeout_seconds
             while not cancel_event.is_set():
                 try:
@@ -249,6 +307,8 @@ class InferenceService:
                 except queue.Full:
                     if time.monotonic() >= deadline:
                         logger.warning("%s: client stopped consuming results", snapshot.job_id)
+                        audit.write("client_timeout", job_id=snapshot.job_id,
+                                    user_id=snapshot.user_id, reason="result_delivery")
                         client_timeout.set()
                         cancel_event.set()
                         return
@@ -259,6 +319,8 @@ class InferenceService:
                     last = self._client_activity.get(snapshot.job_id)
                     if last is not None and time.monotonic() - last >= self.config.client_idle_timeout_seconds:
                         logger.warning("%s: client lease expired", snapshot.job_id)
+                        audit.write("client_timeout", job_id=snapshot.job_id,
+                                    user_id=snapshot.user_id, reason="lease_expired")
                         client_timeout.set()
                         self._cancel_locked(snapshot.job_id, token)
                         return
@@ -266,6 +328,7 @@ class InferenceService:
         def run() -> None:
             def timeout_job() -> None:
                 logger.warning("%s: processing deadline exceeded", snapshot.job_id)
+                audit.write("job_timeout", job_id=snapshot.job_id, user_id=snapshot.user_id)
                 timed_out.set()
                 self.cancel(snapshot.job_id, token)
 
@@ -289,18 +352,23 @@ class InferenceService:
                 elif isinstance(error, InvalidTranscriptionAudio):
                     error_code = "invalid_audio"
                     diagnostics = {"reason": str(error)}
+                    audit.write("processing_failed", job_id=snapshot.job_id,
+                                user_id=snapshot.user_id, **audit.failure(error))
                 elif isinstance(error, WorkerError) and error.classification == "worker_timeout":
                     error_code = "worker_timeout"
                     diagnostics = _failure_details(error)
-                    logger.warning("%s: %s", snapshot.job_id, error)
+                    audit.write("worker_timeout", job_id=snapshot.job_id,
+                                user_id=snapshot.user_id, **audit.failure(error))
                 else:
                     error_code = "server_job_failed"
                     diagnostics = _failure_details(error)
-                    logger.exception("%s: processing failed", snapshot.job_id)
-                    worker_error = error.cpu_error if isinstance(error, WorkerRetryError) else error
-                    if isinstance(worker_error, WorkerError) and worker_error.trace:
-                        logger.error("%s: worker traceback\n%s", snapshot.job_id, worker_error.trace)
+                    audit.write("processing_failed", job_id=snapshot.job_id,
+                                user_id=snapshot.user_id, **audit.failure(error))
             finally:
+                audit.write("processing_finished", job_id=snapshot.job_id, user_id=snapshot.user_id,
+                            cancelled=cancel_event.is_set(), error_code=error_code,
+                            elapsed_seconds=round(time.monotonic() - processing_started, 3),
+                            client_timeout=client_timeout.is_set())
                 timer.cancel()
                 watchdog_stop.set()
                 watchdog.join()
@@ -309,10 +377,13 @@ class InferenceService:
                 timer.join()
                 try:
                     audio_path.unlink(missing_ok=True)
+                    audit.write("cleanup_completed", job_id=snapshot.job_id, user_id=snapshot.user_id)
                 except OSError as error:
                     if error_code is None:
                         error_code = "server_job_failed"
                         diagnostics = {**_failure_details(error), "stage": "cleanup"}
+                    audit.write("cleanup_failed", job_id=snapshot.job_id, user_id=snapshot.user_id,
+                                **audit.failure(error))
                 with self._lock:
                     self._cancel_events.pop(snapshot.job_id, None)
                     self._client_activity.pop(snapshot.job_id, None)
@@ -425,7 +496,17 @@ def create_app(
 
     @app.middleware("http")
     async def no_store(request: Request, call_next):
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as error:
+            audit.write("request_failed", user_id=audit.identity(request, config),
+                        **audit.failure(error))
+            raise
+        if response.status_code >= 400:
+            route = request.scope.get("route")
+            audit.write("request_rejected", user_id=audit.identity(request, config),
+                        route=getattr(route, "path", "other"),
+                        status=response.status_code)
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -491,7 +572,7 @@ def create_app(
             admission = scheduler.submit(
                 tasks,
                 audio_filename=filename,
-                audio_size=body.audio.size,
+                audio_size=body.audio.size, user_id=audit.identity(request, config),
             )
         except QueueFull as error:
             raise HTTPException(429, "The inference queue is full.") from error

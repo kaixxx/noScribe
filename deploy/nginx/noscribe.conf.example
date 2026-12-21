@@ -11,6 +11,10 @@ location = /_noscribe_auth {
 
 location /noscribe/jobs {
     auth_request /_noscribe_auth;
+    # Optional account attribution: the auth service must return this response
+    # header. Overwrite any client-supplied identity, including when absent.
+    auth_request_set $noscribe_user $upstream_http_x_noscribe_user;
+    proxy_set_header X-noScribe-User $noscribe_user;
 
     client_max_body_size 1g;
     client_body_timeout 1h;
@@ -29,6 +33,8 @@ location /noscribe/jobs {
 
 location = /noscribe/models {
     auth_request /_noscribe_auth;
+    auth_request_set $noscribe_user $upstream_http_x_noscribe_user;
+    proxy_set_header X-noScribe-User $noscribe_user;
     proxy_pass http://127.0.0.1:8766;
 }
 
@@ -38,6 +44,8 @@ location = /noscribe/health {
 
 location = /v1/audio/transcriptions {
     auth_request /_noscribe_auth;
+    auth_request_set $noscribe_user $upstream_http_x_noscribe_user;
+    proxy_set_header X-noScribe-User $noscribe_user;
 
     client_max_body_size 26m;  # Default audio limit is 25 MiB plus multipart headers.
     client_body_timeout 1h;

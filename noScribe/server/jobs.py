@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Callable, Mapping, Sequence
 
+from . import audit
+
 
 class JobState(StrEnum):
     QUEUED = "queued"
@@ -83,6 +85,8 @@ class JobSnapshot:
     audio_size: int
     upload_before: float | None = None
     error_code: str | None = None
+    user_id: str = 'unknown'
+    input_type: str = 'other'
 
 
 @dataclass
@@ -98,6 +102,8 @@ class _Job:
     upload_before: float | None = None
     error_code: str | None = None
     terminal_at: float | None = None
+    user_id: str = 'unknown'
+    input_type: str = 'other'
 
 
 class JobScheduler:
@@ -133,6 +139,8 @@ class JobScheduler:
         *,
         audio_filename: str,
         audio_size: int,
+        user_id: str = 'unknown',
+        input_type: str | None = None,
     ) -> JobAdmission:
         workflow = tuple(tasks)
         if not workflow:
@@ -159,8 +167,11 @@ class JobScheduler:
                 state=JobState.QUEUED,
                 created_at=now,
                 expires_at=now + self.reservation_ttl,
+                user_id=user_id, input_type=input_type or audit.file_type(audio_filename),
             )
             self._jobs[job_id] = job
+            self._audit(job, 'job_reserved', tasks=audit.task_details(workflow),
+                        audio_bytes=audio_size, file_type=job.input_type)
             self._waiting.append(job_id)
             self._promote_locked()
             self._changed.notify_all()
@@ -185,6 +196,7 @@ class JobScheduler:
             job = self._authorized_job_locked(job_id, token)
             self._require_state(job, JobState.READY_FOR_UPLOAD)
             job.state = JobState.UPLOADING
+            self._audit(job, 'upload_started')
             job.upload_before = None
             self._changed.notify_all()
             return self._snapshot_locked(job)
@@ -194,6 +206,7 @@ class JobScheduler:
             job = self._authorized_job_locked(job_id, token)
             self._require_state(job, JobState.UPLOADING)
             job.state = JobState.RUNNING
+            self._audit(job, 'processing_started')
             self._changed.notify_all()
             return self._snapshot_locked(job)
 
@@ -213,9 +226,11 @@ class JobScheduler:
                 return self._snapshot_locked(job)
             if job.state in {JobState.UPLOADING, JobState.RUNNING, JobState.CANCELING}:
                 job.state = JobState.CANCELING
+                self._audit(job, 'cancel_requested')
                 self._changed.notify_all()
                 return self._snapshot_locked(job)
             job.state = JobState.CANCELLED
+            self._audit(job, 'job_cancelled')
             job.terminal_at = self._clock()
             self._release_locked(job)
             self._changed.notify_all()
@@ -229,6 +244,7 @@ class JobScheduler:
                 return self._snapshot_locked(job)
             self._require_state(job, JobState.CANCELING)
             job.state = JobState.CANCELLED
+            self._audit(job, 'job_cancelled')
             job.terminal_at = self._clock()
             self._release_locked(job)
             self._changed.notify_all()
@@ -280,6 +296,7 @@ class JobScheduler:
             job = self._authorized_job_locked(job_id, token)
             self._require_state(job, JobState.RUNNING)
             job.state = state
+            self._audit(job, 'job_finished', state=state.value, error_code=error_code)
             job.error_code = error_code
             job.terminal_at = self._clock()
             self._release_locked(job)
@@ -309,6 +326,10 @@ class JobScheduler:
         except ValueError:
             return 0
 
+    def _audit(self, job, event, **fields):
+        audit.write(event, job_id=job.job_id, user_id=job.user_id,
+                    elapsed_seconds=round(self._clock() - job.created_at, 3), **fields)
+
     def _snapshot_locked(self, job: _Job) -> JobSnapshot:
         return JobSnapshot(
             job_id=job.job_id,
@@ -319,6 +340,7 @@ class JobScheduler:
             audio_size=job.audio_size,
             upload_before=job.upload_before,
             error_code=job.error_code,
+            user_id=job.user_id, input_type=job.input_type,
         )
 
     def _promote_locked(self) -> None:
@@ -330,6 +352,7 @@ class JobScheduler:
                 continue
             now = self._clock()
             job.state = JobState.READY_FOR_UPLOAD
+            self._audit(job, 'upload_ready')
             job.upload_before = now + self.upload_ready_ttl
             self._active_id = job.job_id
             return
@@ -365,6 +388,7 @@ class JobScheduler:
             )
             if expired:
                 job.state = JobState.EXPIRED
+                self._audit(job, 'job_expired')
                 job.terminal_at = now
                 self._release_locked(job)
                 changed = True

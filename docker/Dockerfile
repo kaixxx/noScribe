@@ -133,7 +133,8 @@ RUN set -eu; \
     for libdir in /usr/local/lib/python*/site-packages/nvidia/*/lib; do \
       printf '%s\n' "$libdir"; \
     done > /etc/ld.so.conf.d/noscribe-cuda.conf; \
-    ldconfig
+    ldconfig; \
+    install -d -m 0700 -o noscribe -g noscribe /var/log/noscribe
 
 USER noscribe
 WORKDIR /opt/noscribe

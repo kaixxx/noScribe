@@ -65,6 +65,7 @@ class TranscriptionForm:
         self.stream = stream
         self.max_file_size = max_file_size
         self.file_size = 0
+        self.input_type = "other"
         self.fields: dict[bytes, str] = {}
         self.complete = False
         self._file_seen = False
@@ -108,6 +109,8 @@ class TranscriptionForm:
             if self._file_seen or not options.get(b"filename"):
                 raise APIError("Send exactly one file upload.", param="file")
             self._file_seen = True
+            from .audit import file_type
+            self.input_type = file_type(options[b"filename"].decode("utf-8", errors="replace"))
         elif name not in _FIELDS:
             raise APIError("The multipart request contains an unsupported field.")
         elif name in self.fields or b"filename" in options:
@@ -271,14 +274,18 @@ async def _wait_for_disconnect(request: Request) -> None:
 
 
 async def _run_job(
-    request: Request, service: InferenceService, path: Path, size: int, task: JobTask
+    request: Request, service: InferenceService, path: Path, size: int, task: JobTask,
+    input_type: str = "other",
 ) -> list[TranscriptionSegment]:
     scheduler = service.scheduler
     admission = None
     disconnect = None
     collector = None
     try:
-        admission = scheduler.submit((task,), audio_filename=path.name, audio_size=size)
+        from . import audit
+        admission = scheduler.submit((task,), audio_filename=path.name, audio_size=size,
+                                     user_id=audit.identity(request, service.config),
+                                     input_type=input_type)
         job_id, token = admission.job_id, admission.token
         disconnect = asyncio.create_task(_wait_for_disconnect(request))
         snapshot = scheduler.get(job_id, token)
@@ -346,7 +353,8 @@ def install_openai_transcription(app: FastAPI, service: InferenceService) -> Non
                         status=404, code="model_not_found", param="model",
                     ) from error
                 audio_path, path = path, None  # The job now owns cleanup.
-                segments = await _run_job(request, service, audio_path, form.file_size, task)
+                segments = await _run_job(request, service, audio_path, form.file_size, task,
+                                          form.input_type)
                 return _render(segments, response_format)
             except APIError as error:
                 return error.response()

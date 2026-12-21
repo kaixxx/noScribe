@@ -65,6 +65,10 @@ class ServerConfig:
     job_timeout_seconds: float = 24 * 3600.0
     worker_idle_timeout_seconds: float = 900.0
     client_idle_timeout_seconds: float = 120.0
+    log_file: Path = Path("logs/noscribe-server.log")
+    log_max_bytes: int = 10 * 1024 * 1024
+    log_backup_count: int = 4
+    log_user_header: str | None = None
     whisper_models_dir: Path = Path("models")
     plugin_settings_dir: Path | None = None
     runtime_dir: Path = Path(tempfile.gettempdir()) / "noscribe-server"
@@ -80,6 +84,8 @@ class ServerConfig:
             "port",
             "max_queued_jobs",
             "max_upload_bytes",
+            "log_max_bytes",
+            "log_backup_count",
         ):
             if isinstance(getattr(self, name), bool) or not isinstance(
                 getattr(self, name), int
@@ -109,6 +115,14 @@ class ServerConfig:
             raise ValueError("Server port must be between 1 and 65535.")
         if self.max_queued_jobs < 0:
             raise ValueError("max_queued_jobs must not be negative.")
+        if self.log_max_bytes < 1024 or not 1 <= self.log_backup_count <= 100:
+            raise ValueError("Logging needs at least 1024 bytes and 1 to 100 backups.")
+        if self.log_user_header is not None and (
+                not isinstance(self.log_user_header, str)
+                or not re.fullmatch(r"[A-Za-z0-9-]{1,128}", self.log_user_header)
+                or re.search(r"authorization|cookie|token|key", self.log_user_header.lower())):
+            raise ValueError("log_user_header must name a dedicated identity header.")
+        object.__setattr__(self, "log_file", Path(self.log_file))
         if self.max_upload_bytes <= 0 or self.max_audio_hours <= 0:
             raise ValueError("Audio limits must be positive.")
         for name in (
@@ -150,6 +164,8 @@ def load_server_config(path: Path) -> ServerConfig:
         value = yaml.safe_load(stream)
     value = dict(value or {}) if isinstance(value, Mapping) or value is None else value
     if isinstance(value, dict):
+        logfile = Path(value.get("log_file", "logs/noscribe-server.log"))
+        value["log_file"] = logfile if logfile.is_absolute() else path.resolve().parent / logfile
         directory = Path(value.get("plugin_settings_dir") or "plugin-settings")
         value["plugin_settings_dir"] = directory if directory.is_absolute() else path.resolve().parent / directory
     return ServerConfig.from_mapping(value)

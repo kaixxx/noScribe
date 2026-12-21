@@ -15,6 +15,9 @@ RestartSec=5
 # and is removed automatically when the service stops.
 RuntimeDirectory=noscribe-server
 RuntimeDirectoryMode=0700
+# Set log_file: /var/log/noscribe-server/noscribe-server.log in server.yml.
+LogsDirectory=noscribe-server
+LogsDirectoryMode=0700
 
 UMask=0077
 LimitCORE=0

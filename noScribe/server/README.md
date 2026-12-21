@@ -122,6 +122,7 @@ whisper_models_dir: /opt/noscribe/models
 plugin_settings_dir: plugin-settings
 runtime_dir: /run/noscribe-server
 require_tmpfs: true
+log_file: /var/log/noscribe/noscribe-server.log
 ```
 
 The image runs `python -m noScribe.server --config /etc/noscribe/server.yml` as
@@ -147,8 +148,12 @@ services:
     gpus: all
     volumes:
       - "./releases/${NOSCRIBE_RELEASE}:/etc/noscribe:ro"
+      - "noscribe-logs:/var/log/noscribe"
     tmpfs:
       - "/run/noscribe-server:rw,noexec,nosuid,nodev,size=4g,mode=0700,uid=1000,gid=1000"
+
+volumes:
+  noscribe-logs:
 ```
 
 ```bash
@@ -366,12 +371,56 @@ through its module entry point. For the zero-retention claim to include memory
 pressure, disable swap on the host or use encrypted swap; tmpfs pages can
 otherwise be swapped out by Linux.
 
-The server never logs request bodies, filenames, transcript text, tokens, or
-worker tracebacks. Uvicorn access logging is disabled by the supplied entry
-point. Apply the same rule to reverse-proxy and monitoring configuration.
+The operational log excludes request bodies, audio filenames, transcript text,
+tokens and raw exception messages. It retains code locations from tracebacks
+without source lines or absolute paths. Uvicorn access logging is disabled by
+the supplied entry point. Apply the same rule to reverse-proxy and monitoring configuration.
 Failed jobs can report diagnostic metadata such as the exception type, worker
 stage, and device to the client. Exception messages and server tracebacks are
 omitted.
+
+## Operational logging
+
+Starting with `python -m noScribe.server --config server.yml` creates a persistent
+JSON-lines log at `logs/noscribe-server.log` beside the configuration file.
+Set `log_file` to change this path. Its directory must be writable by the service
+account and should be private to administrators. For the supplied systemd unit,
+set `log_file: /var/log/noscribe-server/noscribe-server.log`; the unit creates
+that private writable directory. For Docker, use the persistent log volume shown
+above, separate from the read-only configuration and temporary audio directory.
+Existing deployments must provide a writable log location before restarting.
+
+Each line has a UTC timestamp, severity and event name. A random `job_id` links
+reservation, queue admission, upload, processing stages, task duration, audio
+windows, native recovery/CPU retry, timeout, cancellation, completion and cleanup.
+Job metadata includes file type, byte count, audio duration, built-in model ID,
+language and supported decoding options. Custom model names are replaced by
+`custom`. Worker diagnostics retain exception types, classification, stage,
+device and code filenames/line numbers/function names. Hardware memory figures
+are captured when workers report them; dependency versions, configured devices,
+CPU threads and VAD thresholds are recorded at startup.
+Segment text, word contents, arbitrary plugin messages, full paths, source lines,
+credentials, IP addresses and request/response bodies are not included.
+
+`log_max_bytes` defaults to 10485760 (10 MiB); `log_backup_count` defaults to 4.
+Rotation keeps `noscribe-server.log` and `.1` through `.4`, about 50 MiB total.
+These are size limits, not a time-based retention policy. The handler is intended
+for the supplied single-process server entry point. Custom ASGI launchers must
+call `noScribe.server.audit.configure_logging(config)` once before serving.
+
+User attribution defaults to `unknown`. To enable it, configure the authentication
+service to return a stable account identifier in `X-noScribe-User`, use the
+supplied proxy settings to overwrite the forwarded header, and set
+`log_user_header: X-noScribe-User` in `server.yml`. Use an opaque account ID if
+usernames contain sensitive information. Supported IDs contain 1–128 ASCII letters,
+digits or `._@+-`; missing or invalid values become `unknown`. The app uses the
+identity from job reservation for subsequent processing events. It does not
+derive identities from API keys or job tokens. Enable this setting only behind
+a proxy that supplies authenticated identities and replaces client values.
+
+For live inspection on PowerShell, run `Get-Content <log_file> -Tail 100 -Wait`.
+On Linux, use `tail -f <log_file>`. Filter a job's JSON lines by its `job_id` when
+investigating a reported failure.
 
 ## Reverse proxy
 
