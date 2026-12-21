@@ -149,10 +149,11 @@ def whisper_proc_entrypoint(args: dict, q):
                     extended = False
                     if window_parts:
                         previous = window_parts[-1]["text"][-1]
-                        # Temporary visual marker for inspecting outer window boundaries.
-                        window_parts[-1]["text"] += " |"
-                        if window_parts[-1].get("words"):
-                            window_parts[-1]["words"][-1]["word"] += " |"
+                        if args.get("mark_chunk_boundaries", False):
+                            # Optional visual marker for inspecting outer window boundaries.
+                            window_parts[-1]["text"] += " |"
+                            if window_parts[-1].get("words"):
+                                window_parts[-1]["words"][-1]["word"] += " |"
                         for part in window_parts:
                             q.put(dict(type="segment", segment=part))
                     q.put(dict(type="progress", pct=100 * source.tell() / len(source)))

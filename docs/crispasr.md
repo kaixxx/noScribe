@@ -80,6 +80,11 @@ advances normally. Custom backends retain their existing window policy.
 CUDA recovery resumes at the last committed audio position. This is a bounded
 context strategy and still depends on the accuracy of the model's word times.
 
+For inspecting these transitions, set `mark_chunk_boundaries: true` in
+`plugin-settings/local-whisper.yml` and restart the desktop or server.
+This adds `|` after each committed CrispASR window, including the final window,
+in both segment text and its last word. The default is `false`.
+
 A 400-second German interview excerpt was checked on Windows CPU with Nano
 Q8_0, Cohere 2B Q5_K and Whisper large-v3-turbo. Both reported transition
 problems (the 5-D-Mark record and the Waldbuehne sentence) were absent in these

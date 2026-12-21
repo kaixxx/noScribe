@@ -37,6 +37,7 @@ def test_missing_files_use_legacy_defaults_without_creating_files(tmp_path):
     assert registry.get("local-whisper").settings.device == "cpu"
     assert registry.get("local-nemotron").settings.device == "auto"
     assert not directory.exists()
+    assert registry.get("local-whisper").settings.mark_chunk_boundaries is False
 
 
 def test_cpu_fallback_is_saved_only_for_affected_plugin(tmp_path):
@@ -83,6 +84,7 @@ def test_malformed_settings_report_the_file(tmp_path, text):
 @pytest.mark.parametrize("values", [
     {"device": "mps"}, {"cpu_threads": True}, {"cpu_threads": 0},
     {"vad_threshold": float("nan")}, {"vad_threshold": 2}, {"unknown": 1},
+    {"mark_chunk_boundaries": "true"}, {"mark_chunk_boundaries": 1},
 ])
 def test_whisper_validates_its_own_settings(values):
     with pytest.raises(ValueError):

@@ -110,11 +110,12 @@ def test_only_custom_models_can_use_segment_times(monkeypatch, tmp_path, backend
     assert messages.queue[-1]["ok"] is ok
     if ok:
         assert [m["segment"] for m in messages.queue if m["type"] == "segment"] == [
-            dict(text="Hello. |", start=0.1, end=1.5, words=[])]
+            dict(text="Hello.", start=0.1, end=1.5, words=[])]
         assert any("less precise" in m.get("msg", "") for m in messages.queue)
 
 
-def test_cuda_recovery_resumes_after_committed_sentence(monkeypatch, tmp_path):
+@pytest.mark.parametrize("markers", [False, True])
+def test_cuda_recovery_resumes_after_committed_sentence(monkeypatch, tmp_path, markers):
     from queue import Queue
     from noScribe.crispasr_mp_worker import whisper_proc_entrypoint
 
@@ -136,13 +137,15 @@ def test_cuda_recovery_resumes_after_committed_sentence(monkeypatch, tmp_path):
         assert messages.queue[-1]["retry_window"]["sample"] == 80 * RATE
 
     model.close.side_effect = close
-    args = dict(device="cuda", model_path=path, audio_path=str(path), language="de")
+    args = dict(device="cuda", model_path=path, audio_path=str(path), language="de",
+                mark_chunk_boundaries=markers)
     whisper_proc_entrypoint(args, messages)
     failure = messages.queue[-1]
     assert not failure["ok"] and failure["classification"] == "gpu_runtime"
     emitted = [m["segment"] for m in messages.queue if m["type"] == "segment"]
     assert len(emitted) == 1
-    assert emitted[0]["text"] == "Ja, ja. |"
+    assert emitted[0]["text"] == "Ja, ja." + (" |" if markers else "")
+    assert "".join(w["word"] for w in emitted[0]["words"]) == emitted[0]["text"]
     assert emitted[0]["end"] == 80
 
     model = Mock(backend="cohere_v2")
@@ -157,7 +160,9 @@ def test_cuda_recovery_resumes_after_committed_sentence(monkeypatch, tmp_path):
         expected = next(windows(source))[1]
     np.testing.assert_array_equal(model.transcribe.call_args_list[0].args[0], expected)
     resumed = [m["segment"] for m in messages.queue if m["type"] == "segment"]
-    assert resumed[0]["text"] == " Ja, ja. |"
+    assert resumed[0]["text"] == " Ja, ja." + (" |" if markers else "")
+    assert all("".join(w["word"] for w in segment["words"]) == segment["text"]
+               for segment in resumed)
     assert resumed[0]["start"] == 90
     assert resumed[0]["end"] == 160
     assert all("Weiter." not in segment["text"] for segment in resumed[:-1])

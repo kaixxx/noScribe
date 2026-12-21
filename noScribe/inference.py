@@ -348,6 +348,7 @@ class LocalInferenceBackend:
             "multilingual": request.multilingual,
             "include_disfluencies": request.include_disfluencies,
             "vad_threshold": self.whisper_settings.vad_threshold,
+            "mark_chunk_boundaries": self.whisper_settings.mark_chunk_boundaries,
             "diarization": request.diarization.to_mapping() if request.diarization is not None else None,
             "extensions": request.extensions,
         }

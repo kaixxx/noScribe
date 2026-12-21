@@ -99,6 +99,9 @@ def configured_workers(registry):
         threshold = getattr(settings, "vad_threshold", None)
         if type(threshold) in (int, float) and 0 <= threshold <= 1:
             values["vad_threshold"] = threshold
+        markers = getattr(settings, "mark_chunk_boundaries", None)
+        if type(markers) is bool:
+            values["mark_chunk_boundaries"] = markers
         result[plugin_id] = values
     return result
 

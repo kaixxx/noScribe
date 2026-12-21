@@ -64,7 +64,13 @@ For example, `local-whisper.yml`:
 device: cpu
 cpu_threads: 8
 vad_threshold: 0.5
+mark_chunk_boundaries: false
 ```
+
+Set `mark_chunk_boundaries: true` to append a diagnostic `|` to the last
+segment of each committed CrispASR audio window, including the final window.
+It defaults to `false` and applies to desktop and server installations.
+Restart the application or server after editing the plugin settings.
 
 And `local-nemotron.yml`:
 

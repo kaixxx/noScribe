@@ -246,12 +246,14 @@ def test_extension_data_must_be_portable():
     assert TranscriptionRequest("audio.wav", ModelRef("backend", "model")).diarization is None
 
 
-def test_plugin_device_settings_reach_each_worker(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mark_chunk_boundaries", [False, True])
+def test_plugin_device_settings_reach_each_worker(monkeypatch, tmp_path, mark_chunk_boundaries):
     from noScribe.plugins.factory import create_builtin_registry
     from noScribe.plugins.settings import PluginSettingsStore
 
     store = PluginSettingsStore(tmp_path)
-    store.save("local-whisper", {"device": "cpu", "cpu_threads": 2})
+    store.save("local-whisper", {"device": "cpu", "cpu_threads": 2,
+                                 "mark_chunk_boundaries": mark_chunk_boundaries})
     store.save("local-nemotron", {"device": "cuda"})
     registry = create_builtin_registry({"model": "model"}, LocalWorkerSettings(), tmp_path)
     context = _FakeContext([{"type": "result", "ok": True}])
@@ -260,6 +262,7 @@ def test_plugin_device_settings_reach_each_worker(monkeypatch, tmp_path):
                         on_segment=lambda segment: None)
     assert context.process.args[0]["device"] == "cpu"
     assert context.process.args[0]["cpu_threads"] == 2
+    assert context.process.args[0]["mark_chunk_boundaries"] is mark_chunk_boundaries
     registry.diarize(DiarizationRequest("audio.wav", num_speakers=2))
     assert context.process.args[0]["device"] == "cuda"
     assert "num_speakers" not in context.process.args[0]
