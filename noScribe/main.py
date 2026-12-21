@@ -2697,6 +2697,8 @@ class App(ctk.CTk):
         if not hasattr(self, 'log_textbox') or not self.log_textbox.winfo_exists():
             return
         try:
+            self._remove_log_spinner()
+            self._log_spinner_last_text = time.monotonic()
             self.log_textbox.configure(state=tk.NORMAL)
             # Limit the live log to keep long transcriptions responsive.
             if self.log_len > 5000:
@@ -2726,6 +2728,7 @@ class App(ctk.CTk):
         if not hasattr(self, 'log_textbox') or not self.log_textbox.winfo_exists():
             return
         try:
+            self._remove_log_spinner()
             if self._screen_log_line_live:
                 self.log_textbox.configure(state=tk.NORMAL)
                 previous = self.log_textbox.get("end-1c linestart", "end-1c")
@@ -2740,6 +2743,65 @@ class App(ctk.CTk):
                     f"Error replacing log_textbox line: {error}\nOriginal error: {txt}",
                     tags='error', where='file', tb=tb
                 )
+
+    def _set_log_spinner(self, active):
+        """Schedule the waiting indicator on the GUI thread only."""
+        if not getattr(self, '_headless', False):
+            self._dispatch_ui(partial(self._apply_log_spinner, active))
+
+    def _apply_log_spinner(self, active):
+        if active == self.__dict__.get('_log_spinner_active', False):
+            return
+        self._log_spinner_active = active
+        if active:
+            self._log_spinner_last_text = time.monotonic()
+            self._log_spinner_frame = 0
+            self._log_spinner_timer = self.after(150, self._tick_log_spinner)
+        else:
+            timer = self.__dict__.get('_log_spinner_timer')
+            if timer is not None:
+                self.after_cancel(timer)
+            self._log_spinner_timer = None
+            self._remove_log_spinner()
+
+    def _remove_log_spinner(self):
+        if not self.__dict__.get('_log_spinner_visible', False):
+            return
+        self._log_spinner_visible = False
+        if hasattr(self, 'log_textbox') and self.log_textbox.winfo_exists():
+            view = self.log_textbox.yview()
+            self.log_textbox.configure(state=tk.NORMAL)
+            self.log_textbox.delete('end-3c', 'end-1c')
+            self.log_textbox.configure(state=tk.DISABLED)
+            self._restore_log_spinner_view(view)
+
+    def _restore_log_spinner_view(self, view):
+        # Text edits can shift Tk's viewport, particularly in wrapped paragraphs.
+        # Keep the end visible, but preserve a reader's manually scrolled position.
+        if view[1] >= 0.999:
+            self.log_textbox.see(tk.END)
+        else:
+            self.log_textbox.yview_moveto(view[0])
+
+    def _tick_log_spinner(self):
+        self._log_spinner_timer = None
+        if not self.__dict__.get('_log_spinner_active', False):
+            return
+        if (self.cancel or self._shutting_down
+                or not hasattr(self, 'log_textbox') or not self.log_textbox.winfo_exists()):
+            self._apply_log_spinner(False)
+            return
+        if time.monotonic() - self._log_spinner_last_text >= 0.6:
+            view = self.log_textbox.yview()
+            self._remove_log_spinner()
+            self.log_textbox.configure(state=tk.NORMAL)
+            self.log_textbox.insert(tk.END, ' ' + '-\\|/'[self._log_spinner_frame % 4], ())
+            self.log_textbox.configure(state=tk.DISABLED)
+            self._restore_log_spinner_view(view)
+            # This temporary suffix is excluded from log_len and all log output.
+            self._log_spinner_visible = True
+            self._log_spinner_frame += 1
+        self._log_spinner_timer = self.after(150, self._tick_log_spinner)
 
     def logn(self, txt: str = '', tags: list = [], where: str = 'both', link:str = '', tb: str = '') -> None:
         """ Log with a newline appended """
@@ -4056,6 +4118,7 @@ class App(ctk.CTk):
             if job.status == JobStatus.WAITING_FOR_SERVER:
                 job.status = JobStatus.TRANSCRIPTION
                 self.update_queue_table()
+                self._set_log_spinner(True)
 
         def log_message(level: str, message: str) -> None:
             mark_transcription_started()
@@ -4070,6 +4133,7 @@ class App(ctk.CTk):
             nonlocal language
             language = _whisper_language_from_status(message_id, params) or language
             if message_id == 'server_queue_wait':
+                self._set_log_spinner(False)
                 if job.status != JobStatus.WAITING_FOR_SERVER:
                     job.status = JobStatus.WAITING_FOR_SERVER
                     self.update_queue_table()
@@ -4087,6 +4151,7 @@ class App(ctk.CTk):
             language = None
             on_reset()
 
+        self._set_log_spinner(True)
         try:
             return self.inference_backend.transcribe(
                 request,
@@ -4108,6 +4173,8 @@ class App(ctk.CTk):
             if error.trace:
                 self.logn(error.trace, where='file')
             raise
+        finally:
+            self._set_log_spinner(False)
 
     def _run_remote_workflow(
         self,
@@ -4146,9 +4213,11 @@ class App(ctk.CTk):
             operation = event.get('operation')
             if event_type == 'task_started':
                 if operation == 'diarization':
+                    self._set_log_spinner(False)
                     job.status = JobStatus.SPEAKER_IDENTIFICATION
                     self.update_queue_table()
                 elif operation == 'transcription':
+                    self._set_log_spinner(True)
                     language = None
                     if event.get('retry'):
                         on_reset()
@@ -4157,6 +4226,8 @@ class App(ctk.CTk):
                     self.logn()
                     self.logn(t('start_transcription'), 'highlight')
                     self.logn(t('loading_whisper'))
+            elif event_type == 'task_result' and operation == 'transcription':
+                self._set_log_spinner(False)
             elif event_type == 'status':
                 message_id = str(event.get('message_id') or '')
                 params = event.get('params') or {}
@@ -4204,13 +4275,16 @@ class App(ctk.CTk):
                 self.logn(line, where='file')
             self.logn()
 
-        return self.inference_backend.run_workflow(
-            request,
-            on_event=handle_event,
-            on_transcription_segment=lambda segment: on_segment(segment, language=language),
-            on_diarization_result=receive_diarization,
-            is_cancelled=lambda: self.cancel,
-        )
+        try:
+            return self.inference_backend.run_workflow(
+                request,
+                on_event=handle_event,
+                on_transcription_segment=lambda segment: on_segment(segment, language=language),
+                on_diarization_result=receive_diarization,
+                is_cancelled=lambda: self.cancel,
+            )
+        finally:
+            self._set_log_spinner(False)
 
     def _diarization_engine(self, job):
         ref = job.diarization_model

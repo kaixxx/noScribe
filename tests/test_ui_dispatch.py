@@ -18,6 +18,9 @@ def _app_stub():
     app._ui_thread_id = threading.get_ident()
     app._ui_tasks = main.UiTaskQueue()
     app._queued_progress = -1
+    app.cancel = False
+    app.after = lambda delay, callback: None
+    app.after_cancel = lambda timer: None
     return app
 
 
@@ -217,6 +220,7 @@ class _FakeLogTextbox:
     def __init__(self):
         self.text = ""
         self.insertions = 0
+        self.view = (0.0, 1.0)
 
     def winfo_exists(self):
         return True
@@ -229,14 +233,26 @@ class _FakeLogTextbox:
         return self.text.rsplit("\n", 1)[-1]
 
     def delete(self, start, end):
-        self.text = self.text[: len(self.text) - len(self.get(start, end))]
+        if (start, end) == ("end-3c", "end-1c"):
+            self.text = self.text[:-2]
+        else:
+            self.text = self.text[: len(self.text) - len(self.get(start, end))]
 
     def insert(self, index, txt, tags=None):
         self.text += txt
         self.insertions += 1
 
     def yview_moveto(self, fraction):
-        pass
+        height = self.view[1] - self.view[0]
+        first = min(fraction, 1.0 - height)
+        self.view = (first, first + height)
+
+    def yview(self):
+        return self.view
+
+    def see(self, index):
+        assert index == main.tk.END
+        self.yview_moveto(1)
 
 
 def test_progress_lines_from_worker_replace_each_other():
@@ -363,3 +379,157 @@ def test_transcription_diagnostics_are_only_written_to_file(combined, capsys):
     assert app.log_file.getvalue().splitlines() == [message for _, message in messages]
     assert app.log_textbox.text == "Resuming in a fresh process.\n"
     assert capsys.readouterr().out == "Resuming in a fresh process.\n"
+
+
+def _spinner_app(monkeypatch):
+    app = _app_stub()
+    app.log_file = io.StringIO()
+    app.log_len = 0
+    app.log_textbox = _FakeLogTextbox()
+    now = [0.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: now[0])
+    return app, now
+
+
+def test_spinner_rotates_in_place_and_never_enters_log_output(monkeypatch, capsys):
+    app, now = _spinner_app(monkeypatch)
+    app.log("Recognized text.")
+    app._set_log_spinner(True)
+    now[0] = 0.3
+    app._tick_log_spinner()
+    assert app.log_textbox.text == "Recognized text."
+    for frame in "-\\|/":
+        now[0] += 0.3
+        app._tick_log_spinner()
+        assert app.log_textbox.text == "Recognized text. " + frame
+        assert app.log_len == len("Recognized text.")
+    app._set_log_spinner(False)
+    assert app.log_textbox.text == "Recognized text."
+    assert app.log_file.getvalue() == "Recognized text."
+    assert capsys.readouterr().out == "Recognized text."
+
+
+@pytest.mark.parametrize("view", [(0.8, 1.0), (0.3, 0.5)])
+def test_spinner_preserves_bottom_or_manually_scrolled_view(monkeypatch, view):
+    app, now = _spinner_app(monkeypatch)
+    app.log("Recognized text.")
+    app.log_textbox.view = view
+    original_insert = app.log_textbox.insert
+    original_delete = app.log_textbox.delete
+
+    def shift_view(edit, *args):
+        edit(*args)
+        first, last = app.log_textbox.view
+        app.log_textbox.view = (first - 0.01, last - 0.01)
+
+    app.log_textbox.insert = lambda *args: shift_view(original_insert, *args)
+    app.log_textbox.delete = lambda *args: shift_view(original_delete, *args)
+    app._set_log_spinner(True)
+    for frame in range(40):
+        now[0] = 1.0 + frame
+        app._tick_log_spinner()
+        assert app.log_textbox.view == pytest.approx(view)
+    app._set_log_spinner(False)
+    assert app.log_textbox.view == pytest.approx(view)
+    assert app.log_textbox.text == "Recognized text."
+
+
+def test_new_text_removes_spinner_and_delays_its_return(monkeypatch):
+    app, now = _spinner_app(monkeypatch)
+    app.log("First sentence.")
+    app._set_log_spinner(True)
+    now[0] = 1.0
+    app._tick_log_spinner()
+    app.log(" Next sentence.")
+    assert app.log_textbox.text == "First sentence. Next sentence."
+    now[0] = 1.2
+    app._tick_log_spinner()
+    assert not app._log_spinner_visible
+    now[0] = 2.0
+    app._tick_log_spinner()
+    assert app._log_spinner_visible
+    app.logr("Processing status", where="screen")
+    assert app.log_textbox.text == "First sentence. Next sentence.\nProcessing status"
+    assert app.log_len == len(app.log_textbox.text)
+    app._set_log_spinner(False)
+
+
+@pytest.mark.parametrize("reason", ["cancel", "_shutting_down"])
+def test_spinner_stops_and_cancels_pending_timer(monkeypatch, reason):
+    app, now = _spinner_app(monkeypatch)
+    scheduled, cancelled = [], []
+    app.after = lambda delay, callback: scheduled.append(delay) or len(scheduled)
+    app.after_cancel = cancelled.append
+    app._set_log_spinner(True)
+    now[0] = 1.0
+    app._tick_log_spinner()
+    assert app._log_spinner_visible
+    setattr(app, reason, True)
+    app._tick_log_spinner()
+    assert not app._log_spinner_active
+    assert not app._log_spinner_visible
+    assert app.log_textbox.text == ""
+    assert len(scheduled) == 2
+    setattr(app, reason, False)
+    app._set_log_spinner(True)
+    app._set_log_spinner(False)
+    assert cancelled == [3]
+
+
+def test_spinner_requests_from_worker_only_touch_widgets_on_gui_thread(monkeypatch):
+    app, now = _spinner_app(monkeypatch)
+    worker = threading.Thread(target=lambda: app._set_log_spinner(True))
+    worker.start()
+    worker.join()
+    assert not app.__dict__.get('_log_spinner_active', False)
+    app._ui_tasks.get_nowait()()
+    assert app._log_spinner_active
+    now[0] = 1.0
+    app._tick_log_spinner()
+    worker = threading.Thread(target=lambda: app._set_log_spinner(False))
+    worker.start()
+    worker.join()
+    assert app._log_spinner_visible
+    app._ui_tasks.get_nowait()()
+    assert app.log_textbox.text == ""
+
+
+@pytest.mark.parametrize("combined", [False, True])
+@pytest.mark.parametrize("fails", [False, True])
+def test_transcription_stops_spinner_after_success_or_error(monkeypatch, combined, fails):
+    from types import SimpleNamespace
+    from noScribe.models import ModelRef
+
+    app, now = _spinner_app(monkeypatch)
+    job = TranscriptionJob()
+    job.status = JobStatus.TRANSCRIPTION
+    app.update_queue_table = lambda: None
+
+    def run(_request, **callbacks):
+        if combined:
+            callbacks["on_event"]({"type": "task_started", "operation": "transcription"})
+        assert app._log_spinner_active
+        now[0] = 1.0
+        app._tick_log_spinner()
+        assert app._log_spinner_visible
+        if fails:
+            raise RuntimeError("failed job")
+
+    app.inference_backend = SimpleNamespace(transcribe=run, run_workflow=run,
+                                           get_model=lambda ref: SimpleNamespace(engine="nemotron"))
+    job.transcription_model = ModelRef("server", "precise")
+    job.diarization_model = ModelRef("server", "nemotron")
+
+    def transcribe():
+        if combined:
+            app._run_remote_workflow("audio.wav", job, on_segment=lambda *_: None, diarization=[])
+        else:
+            app._run_whisper_subprocess_stream("audio.wav", job, on_segment=lambda *_: None)
+
+    if fails:
+        with pytest.raises(RuntimeError, match="failed job"):
+            transcribe()
+    else:
+        transcribe()
+    assert not app._log_spinner_active
+    assert not app._log_spinner_visible
