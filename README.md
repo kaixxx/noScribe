@@ -30,7 +30,7 @@
 
 ## Download, Installation, and Usage
 
-See the corresponding sections on my website: https://noscribe.de 
+See the [download and installation guide](https://noscribe.de/en/docs/download-installation/) for Windows standard and CUDA installers, macOS 14 or later on Apple Silicon, the legacy Intel Mac build, and x86-64 Linux CPU and CUDA downloads. The [usage guide](https://noscribe.de/en/docs/usage/) explains how to transcribe and edit recordings.
 
 To run noScribe without its window in a Docker container (CPU or CUDA, for servers and batch jobs), see [docker/README.md](docker/README.md).
 
