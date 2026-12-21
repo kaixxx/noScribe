@@ -118,16 +118,27 @@ def segments(text, words, offset, language):
         return
     timed = []
     cursor = 0
+    # Native word alignment can attach French punctuation to a word while
+    # the transcript separates it with a space (including a narrow NBSP).
+    # Match non-whitespace characters and map back to the untouched transcript.
+    positions = [i for i, char in enumerate(text) if not char.isspace()]
+    compact_text = "".join(text[i] for i in positions)
+    compact_cursor = 0
     for word in words:
         token = word.text.strip()
         if not token:
             continue
         if word.start is None or word.end is None or not 0 <= word.start <= word.end:
             raise ValueError("CrispASR returned missing or invalid word timestamps")
-        pos = text.find(token, cursor)
-        if pos < 0 or any(c.isalnum() for c in text[cursor:pos]):
+        compact_token = "".join(char for char in token if not char.isspace())
+        pos = compact_text.find(compact_token, compact_cursor)
+        if pos < 0:
             raise ValueError("CrispASR word alignment does not match the transcript")
-        end = pos + len(token)
+        original_pos = positions[pos]
+        if any(c.isalnum() for c in text[cursor:original_pos]):
+            raise ValueError("CrispASR word alignment does not match the transcript")
+        compact_cursor = pos + len(compact_token)
+        end = positions[compact_cursor - 1] + 1
         timed.append(dict(word=text[cursor:end], start=offset + word.start,
                           end=offset + word.end, prob=None))
         cursor = end

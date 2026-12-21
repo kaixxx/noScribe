@@ -296,6 +296,10 @@ class InferenceService:
                 else:
                     error_code = "server_job_failed"
                     diagnostics = _failure_details(error)
+                    logger.exception("%s: processing failed", snapshot.job_id)
+                    worker_error = error.cpu_error if isinstance(error, WorkerRetryError) else error
+                    if isinstance(worker_error, WorkerError) and worker_error.trace:
+                        logger.error("%s: worker traceback\n%s", snapshot.job_id, worker_error.trace)
             finally:
                 timer.cancel()
                 watchdog_stop.set()

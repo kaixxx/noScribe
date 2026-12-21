@@ -109,7 +109,7 @@ def test_api_accepts_opus_for_queued_workflows(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_api_reports_failure_metadata_without_worker_messages(tmp_path, monkeypatch):
+def test_api_reports_failure_metadata_without_worker_messages(tmp_path, monkeypatch, caplog):
     client, processor = _client(tmp_path)
 
     def fail(*args):
@@ -142,6 +142,8 @@ def test_api_reports_failure_metadata_without_worker_messages(tmp_path, monkeypa
             "classification": "other",
         },
     }
+    assert "private filesystem traceback" in caplog.text
+    assert "private filename and audio details" in caplog.text
 
 
 def test_api_does_not_accept_upload_until_job_reaches_front(tmp_path):

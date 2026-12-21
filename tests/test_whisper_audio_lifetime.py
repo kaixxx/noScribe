@@ -58,6 +58,26 @@ def test_missing_alignment_is_not_fabricated(words):
         list(segments("Hi", words, 0, "en"))
 
 
+@pytest.mark.parametrize("space", [" ", "\u00a0", "\u202f"])
+def test_french_punctuation_spacing_preserves_original_text_and_times(space):
+    text = " Dans cet ordre d’idées" + space + "? Oui, oui."
+    words = [SimpleNamespace(text=t, start=i, end=i + 0.5)
+             for i, t in enumerate(["Dans", "cet", "ordre", "d’idées?", "Oui,", "oui."])]
+    parts = list(segments(text, words, 35, "fr"))
+    timed = [w for p in parts for w in p["words"]]
+    assert "".join(w["word"] for w in timed) == text
+    assert timed[3] == dict(word=" d’idées" + space + "?", start=38, end=38.5, prob=None)
+    assert all(w["start"] == 35 + i and w["end"] == 35 + i + 0.5
+               for i, w in enumerate(timed))
+
+
+def test_spacing_tolerance_rejects_missing_recognized_words():
+    words = [SimpleNamespace(text=t, start=i, end=i + 0.5)
+             for i, t in enumerate(["Oui,", "oui."])]
+    with pytest.raises(ValueError, match="does not match"):
+        list(segments("Oui, vraiment oui.", words, 0, "fr"))
+
+
 def test_invalid_download_leaves_no_model(tmp_path, monkeypatch):
     from io import BytesIO
     monkeypatch.setattr("noScribe.asr_assets.urlopen", lambda *a, **k: BytesIO(b"bad"))
