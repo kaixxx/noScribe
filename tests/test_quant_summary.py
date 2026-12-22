@@ -8,8 +8,6 @@ quantisation scales -- these tests pin that down with synthetic model dirs.
 import json
 import struct
 
-import pytest
-
 from noScribe.voxtral_engine import _quant_summary
 
 

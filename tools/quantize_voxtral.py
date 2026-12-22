@@ -64,7 +64,7 @@ The source weights are downloaded to the Hugging Face cache on first use
 (3B: ~9 GB, 24B: ~48 GB). Conversion itself is quick and memory-light --
 loading and quantising stay lazy, only saving evaluates the graph.
 """
-import sys, time, json, shutil
+import sys, time, shutil
 from pathlib import Path
 
 # MLX and mlx_voxtral are imported *after* the argument checks below, not here.

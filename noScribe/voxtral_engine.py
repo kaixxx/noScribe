@@ -170,8 +170,7 @@ MIN_HEADROOM_GB = 6
 #          replaced it so the 24B model fits 32 GB (a 6-bit body measured no
 #          better than 4; 8 bit itself is unmeasured). Now only for a build of
 #          your own passed as transcribe(voxtral_repo=...); the model menu offers
-#          VOXTRAL_MODELS alone, and main.RENAMED_MODELS points the old name at
-#          voxtral-small-4bit. Needs
+#          VOXTRAL_MODELS alone. Needs
 #          ~34 GB minimum, so it is refused below that and wants 48 GB+. Even
 #          when it fits it runs at ~0.80x realtime -- slower than the recording.
 #          On a 32 GB machine the 25 GB of weights cannot stay resident: a
@@ -2573,18 +2572,12 @@ def _align_device():
     0.067% of argmaxes and up to 1.68 in log-prob, enough to shift a word
     boundary, and this change is meant to be free of effect.
 
-    Repeats `pyannote_mp_worker.pyannote_proc_entrypoint`'s probe rather than
-    sharing it, macOS floor included -- MPS before 12.3 is not something to
-    rely on. There is no shared helper to call: `utils.py` is deliberately
-    torch-free. Callers that need to pin a device pass `_Aligner(device=...)`.
+    The same probe `plugins.diarization_audio.select_device` makes on a Mac;
+    torch itself reports MPS unavailable off macOS and before 12.3. Callers
+    that need to pin a device pass `_Aligner(device=...)`.
     """
     try:
-        import platform
         import torch
-        if platform.system() != "Darwin":
-            return "cpu"
-        if platform.mac_ver()[0] < "12.3":
-            return "cpu"
         return "mps" if torch.backends.mps.is_available() else "cpu"
     except Exception:
         return "cpu"

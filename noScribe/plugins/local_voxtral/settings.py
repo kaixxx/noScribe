@@ -7,7 +7,7 @@ from ..settings import settings_values
 
 @dataclass
 class VoxtralWorkerSettings:
-    # Seconds per pass; 0 lets the engine size each pass from the free RAM.
+    # Seconds per pass; 0 lets the engine size each pass from the installed RAM.
     chunk_sec: float = 0
     # GB the engine leaves free for everything else; 0 keeps its own default.
     ram_reserve_gb: float = 0
