@@ -46,6 +46,24 @@ Run `python -m noScribe.asr_assets` to install the verified Cohere and Silero fi
 The historical `whisper_models_dir` accepts CrispASR GGUF and Whisper GGML files as well as [local faster-whisper directories](../../docs/crispasr.md#custom-faster-whisper-models). Worker settings belong to the server administrator and are
 not taken from the desktop configuration or remote job options.
 
+We recommend also installing **Whisper - more languages** (Whisper large-v3-turbo)
+so users can transcribe languages outside the Cohere models' language set.
+An administrator should install it before offering the server to users.
+From the source checkout, using the server's Python environment, run:
+
+```bash
+python -c "from noScribe.asr_assets import ROOT, WHISPER, WHISPER_LABEL; print(WHISPER.install(ROOT / WHISPER_LABEL))"
+```
+
+This explicitly downloads the pinned model into
+`models/Whisper - more languages/` and verifies its SHA-256 checksum. If
+`whisper_models_dir` points elsewhere, place the verified model subdirectory
+in that configured directory. For an offline server, run the download on a
+connected preparation machine and transfer the verified subdirectory.
+Restart the server afterward; the model is advertised as
+`local-whisper/Whisper - more languages` and runs through CrispASR.
+Neither server startup nor a frontend model selection downloads missing models.
+
 Each plugin reads its own YAML file from `plugin_settings_dir`, defaulting to
 `plugin-settings/` beside the server configuration. Relative paths for this
 setting are resolved against the server configuration file, not the working
@@ -102,6 +120,11 @@ verifies each GGUF by SHA-256. It also checks the bundled Nemotron
 checkpoint at `/opt/noscribe/noScribe/plugins/local_nemotron/model`. If the
 checkout contains an LFS pointer, the build fails and asks you to run
 `git lfs pull`. Both plugins load from disk at runtime.
+
+Whisper - more languages is not included in the standard image. We recommend
+provisioning it as described above in an administrator-managed model directory
+and mounting that directory read-only using `whisper_models_dir`. Include the
+`fast/` and `precise/` subdirectories there as well to retain both Cohere models.
 
 Keep a separate configuration directory per image tag in the deployment
 directory.
