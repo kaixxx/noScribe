@@ -843,7 +843,7 @@ predict the outcome: these models tie on FLEURS and lose on real conversation.
 
 ```bash
 # Parakeet (needs `pip install parakeet-mlx`, which is NOT in the requirements --
-# it pulls only dacite on top of what is already installed, and mlx 0.32.4
+# it pulls only dacite on top of what is already installed, and the pinned mlx
 # satisfies its floor, so it can be added and removed without disturbing the
 # pinned Voxtral stack)
 python docs/scripts/engines/parakeet_wer.py ref \

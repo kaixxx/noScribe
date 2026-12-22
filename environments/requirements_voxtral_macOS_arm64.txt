@@ -17,10 +17,10 @@
 # internals (generate_step + a small model adapter); a newer mlx-lm could change
 # that API or break the frozen mlx-voxtral. These are the versions the engine
 # and its byte-identity tests were validated against -- bump them deliberately,
-# together. 0.32.4 / 0.32.2 (from 0.32.1 / 0.31.3, 2026-10-20) leave the
+# together. 0.33.0 / 0.32.2 (mlx from 0.32.4, 2026-12-23) leave the
 # transcript and the word timestamps bit-identical; mlx-lm 0.32.2 needs
-# mlx >= 0.32.2, so neither moves alone.
-mlx==0.32.4
+# mlx >= 0.32.2. mlx 0.33 has no wheel for macOS 14 any more.
+mlx==0.33.0
 mlx-lm==0.32.2
 # 0.0.6 is the first release that carries every fix this engine works around:
 # the stop-token one from 0.0.5 (32000 is the text token " Capital", not a pad
