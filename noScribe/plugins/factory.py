@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Mapping
 from pathlib import Path
 
-from ..inference import LocalInferenceBackend, LocalWorkerSettings
+from ..inference import InferenceWorkerError, LocalInferenceBackend, LocalWorkerSettings
 from .local_nemotron import LocalNemotronPlugin
 from .local_nemotron.settings import NemotronWorkerSettings
 from .local_voxtral import LocalVoxtralPlugin
@@ -23,6 +23,12 @@ from .registry import BackendRegistry
 class RemoteBackendRegistrationError:
     profile: RemoteBackendProfile
     message: str
+    user_message_id: str | None = None
+
+    @classmethod
+    def from_exception(cls, profile: RemoteBackendProfile, error: Exception):
+        message_id = error.user_message_id if isinstance(error, InferenceWorkerError) else None
+        return cls(profile, str(error), message_id)
 
 
 def create_builtin_registry(
@@ -91,7 +97,7 @@ def register_remote_profiles(
                 )
             registry.register(RemoteHttpPlugin(profile))
         except Exception as error:
-            errors.append(RemoteBackendRegistrationError(profile, str(error)))
+            errors.append(RemoteBackendRegistrationError.from_exception(profile, error))
     return tuple(errors)
 
 
@@ -117,7 +123,7 @@ def refresh_remote_profiles(
                 )
             plugin.refresh_models()
         except Exception as error:
-            errors.append(RemoteBackendRegistrationError(profile, str(error)))
+            errors.append(RemoteBackendRegistrationError.from_exception(profile, error))
     return tuple(errors)
 
 

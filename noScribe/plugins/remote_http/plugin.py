@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import json
-import mimetypes
 import threading
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable
 
 import requests
 from urllib3.exceptions import DecodeError, ProtocolError, ReadTimeoutError, SSLError
 
 from ...inference import (
-    DiarizationSegment,
     DiarizationResult,
     InferenceCancelled,
     InferenceWorkflowRequest,
@@ -29,7 +27,6 @@ from ...http_api_protocol import (
 )
 from ...models import ModelDescriptor, ModelRef
 from ..manifest import PLUGIN_PROTOCOL_VERSION, PluginManifest
-from ..protocol import validate_worker_event
 from ..remote_profiles import RemoteBackendProfile
 
 
@@ -153,65 +150,17 @@ class RemoteHttpPlugin:
         is_cancelled=lambda: False,
         on_reset=None,
     ) -> TranscriptionInfo:
-        if self.supports_workflows:
-            def handle(event):
-                if event.get("operation") not in {None, "transcription"}:
-                    return
-                event_type = event.get("type")
-                if event_type == "task_started" and event.get("retry") and on_reset is not None:
-                    on_reset()
-                elif event_type == "segment" and on_reset is not None:
-                    on_segment(TranscriptionSegment.from_mapping(
-                        event.get("segment") or {}
-                    ))
-                elif event_type == "log":
-                    on_log(str(event.get("level", "info")), str(event.get("msg", "")))
-                elif event_type == "status":
-                    on_status(
-                        str(event.get("message_id", "")),
-                        event.get("params") or {},
-                        str(event.get("level", "info")),
-                    )
-                elif event_type == "progress" and event.get("pct") is not None:
-                    on_progress(float(event["pct"]), event.get("detail"))
-
-            result = self.run_workflow(
-                InferenceWorkflowRequest(
-                    audio_path=request.audio_path, transcription=request
-                ),
-                on_event=handle,
-                is_cancelled=is_cancelled,
-            )
-            if result.transcription_info is None:
-                raise InferenceWorkerError("Remote transcription returned no metadata.")
-            if on_reset is None:
-                # Consumers without rollback support receive only the final
-                # attempt's segments; desktop consumers can keep streaming.
-                for segment in result.transcription_segments:
-                    on_segment(segment)
-            return result.transcription_info
-
-        fields = {
-            "model": request.model.model_id,
-            "multilingual": _form_bool(request.multilingual),
-            "include_disfluencies": _form_bool(request.include_disfluencies),
-            "response_format": "noscribe_jsonl",
-        }
-        if request.extensions or request.diarization is not None:
-            raise ValueError("This server requires queued workflows for extended requests.")
-        if request.language:
-            fields["language"] = request.language
-
-        streamed_segments = False
-        result = None
-        for event in self._stream_audio_request(
-            "/v1/audio/transcriptions",
-            request.audio_path,
-            fields,
-            is_cancelled,
-        ):
-            event_type = event["type"]
-            if event_type == "log":
+        def handle(event):
+            if event.get("operation") not in {None, "transcription"}:
+                return
+            event_type = event.get("type")
+            if event_type == "task_started" and event.get("retry") and on_reset is not None:
+                on_reset()
+            elif event_type == "segment" and on_reset is not None:
+                on_segment(TranscriptionSegment.from_mapping(
+                    event.get("segment") or {}
+                ))
+            elif event_type == "log":
                 on_log(str(event.get("level", "info")), str(event.get("msg", "")))
             elif event_type == "status":
                 on_status(
@@ -219,26 +168,24 @@ class RemoteHttpPlugin:
                     event.get("params") or {},
                     str(event.get("level", "info")),
                 )
-            elif event_type == "progress":
-                if event.get("pct") is not None:
-                    on_progress(float(event["pct"]), event.get("detail"))
-            elif event_type == "segment":
-                streamed_segments = True
-                on_segment(TranscriptionSegment.from_mapping(event.get("segment") or {}))
-            elif event_type == "result":
-                result = self._require_success(event, "Transcription failed")
+            elif event_type == "progress" and event.get("pct") is not None:
+                on_progress(float(event["pct"]), event.get("detail"))
 
-        if result is None:
-            raise InferenceWorkerError("Remote transcription ended without a result.")
-        if not streamed_segments:
-            for segment in result.get("segments") or []:
-                on_segment(TranscriptionSegment.from_mapping(segment))
-        info = result.get("info") or {
-            key: result.get(key)
-            for key in ("duration", "language", "language_probability", "sample_rate")
-            if result.get(key) is not None
-        }
-        return TranscriptionInfo.from_mapping(info)
+        result = self.run_workflow(
+            InferenceWorkflowRequest(
+                audio_path=request.audio_path, transcription=request
+            ),
+            on_event=handle,
+            is_cancelled=is_cancelled,
+        )
+        if result.transcription_info is None:
+            raise InferenceWorkerError("Remote transcription returned no metadata.")
+        if on_reset is None:
+            # Consumers without rollback support receive only the final
+            # attempt's segments; desktop consumers can keep streaming.
+            for segment in result.transcription_segments:
+                on_segment(segment)
+        return result.transcription_info
 
     def diarize(
         self,
@@ -247,60 +194,23 @@ class RemoteHttpPlugin:
         on_progress=lambda _step, _percent: None,
         is_cancelled=lambda: False,
     ) -> DiarizationResult:
-        if self.supports_workflows:
-            def handle(event):
-                if event.get("operation") not in {None, "diarization"}:
-                    return
-                event_type = event.get("type")
-                if event_type == "log":
-                    on_log(str(event.get("level", "info")), str(event.get("msg", "")))
-                elif event_type == "progress":
-                    on_progress(str(event.get("step", "")), int(event.get("pct", 0)))
-
-            result = self.run_workflow(
-                InferenceWorkflowRequest(
-                    audio_path=request.audio_path, diarization=request
-                ),
-                on_event=handle,
-                is_cancelled=is_cancelled,
-            )
-            return result.diarization if result.diarization is not None else DiarizationResult()
-
-        if request.extensions:
-            raise ValueError("This server requires queued workflows for extended requests.")
-        fields = {
-            "model": request.model.model_id,
-            "response_format": "noscribe_jsonl",
-        }
-        if request.num_speakers is not None:
-            fields["num_speakers"] = str(request.num_speakers)
-
-        segments: list[DiarizationSegment] = []
-        result = None
-        for event in self._stream_audio_request(
-            "/v1/audio/diarizations",
-            request.audio_path,
-            fields,
-            is_cancelled,
-        ):
-            event_type = event["type"]
+        def handle(event):
+            if event.get("operation") not in {None, "diarization"}:
+                return
+            event_type = event.get("type")
             if event_type == "log":
                 on_log(str(event.get("level", "info")), str(event.get("msg", "")))
             elif event_type == "progress":
                 on_progress(str(event.get("step", "")), int(event.get("pct", 0)))
-            elif event_type == "segment":
-                segments.append(_diarization_segment(event.get("segment") or {}))
-            elif event_type == "result":
-                result = self._require_success(event, "Diarization failed")
 
-        if result is None:
-            raise InferenceWorkerError("Remote diarization ended without a result.")
-        if not segments:
-            segments = [
-                _diarization_segment(segment)
-                for segment in (result.get("segments") or [])
-            ]
-        return DiarizationResult(tuple(segments), dict(result.get("extensions") or {}))
+        result = self.run_workflow(
+            InferenceWorkflowRequest(
+                audio_path=request.audio_path, diarization=request
+            ),
+            on_event=handle,
+            is_cancelled=is_cancelled,
+        )
+        return result.diarization if result.diarization is not None else DiarizationResult()
 
     def run_workflow(
         self,
@@ -357,7 +267,7 @@ class RemoteHttpPlugin:
         self._cancel_event.clear()
         try:
             response = self._session.post(
-                f"{self.profile.url}/v1/audio/jobs",
+                f"{self.profile.url}/jobs",
                 headers={**self._headers(), "Content-Type": "application/json"},
                 json={
                     "tasks": tasks,
@@ -379,7 +289,7 @@ class RemoteHttpPlugin:
                     self.cancel()
                     raise InferenceCancelled("Inference canceled")
                 status_response = self._session.get(
-                    f"{self.profile.url}/v1/audio/jobs/{job_id}",
+                    f"{self.profile.url}/jobs/{job_id}",
                     headers=self._job_headers(job_token),
                     timeout=_MODEL_TIMEOUT,
                 )
@@ -409,7 +319,7 @@ class RemoteHttpPlugin:
                 self._active_upload = audio_stream
             try:
                 response = self._session.post(
-                    f"{self.profile.url}/v1/audio/jobs/{job_id}/audio",
+                    f"{self.profile.url}/jobs/{job_id}/audio",
                     headers={
                         **self._job_headers(job_token),
                         "Content-Type": content_type,
@@ -503,24 +413,17 @@ class RemoteHttpPlugin:
             job_token = self._active_job_token
         if upload is not None:
             upload.close()
-        if response is not None:
-            response.close()
-        if job_id:
+        if job_id and job_token:
             try:
                 requests.delete(
-                    (
-                        f"{self.profile.url}/v1/audio/jobs/{job_id}"
-                        if job_token
-                        else f"{self.profile.url}/v1/jobs/{job_id}"
-                    ),
-                    headers=(
-                        self._job_headers(job_token)
-                        if job_token else self._headers()
-                    ),
+                    f"{self.profile.url}/jobs/{job_id}",
+                    headers=self._job_headers(job_token),
                     timeout=_CANCEL_TIMEOUT,
                 )
             except requests.RequestException:
                 pass
+        if response is not None:
+            response.close()
 
     def close(self) -> None:
         self.cancel()
@@ -529,15 +432,18 @@ class RemoteHttpPlugin:
     def _fetch_models(self) -> tuple[tuple[ModelDescriptor, ...], str, frozenset[str]]:
         try:
             response = self._session.get(
-                f"{self.profile.url}/v1/models",
+                f"{self.profile.url}/models",
                 headers=self._headers(),
                 timeout=_MODEL_TIMEOUT,
             )
+            if response.status_code == 404:
+                raise self._incompatible_server(
+                    "Model discovery returned HTTP 404. Check that the server "
+                    "profile uses the native service URL ending in /noscribe."
+                )
             self._raise_for_status(response, "Could not retrieve remote models")
             payload = response.json()
         except (requests.RequestException, ValueError) as error:
-            if isinstance(error, InferenceWorkerError):
-                raise
             raise self._remote_connection_error(
                 f"Could not retrieve models from {self.profile.name}: {error}"
             ) from error
@@ -550,11 +456,18 @@ class RemoteHttpPlugin:
             or isinstance(protocol_version, bool)
             or protocol_version != NOSCRIBE_HTTP_API_PROTOCOL_VERSION
         ):
-            raise InferenceWorkerError(
-                f"Remote server uses protocol {protocol_version!r}; "
-                f"this app supports {NOSCRIBE_HTTP_API_PROTOCOL_VERSION}.",
-                user_message_id="err_remote_backend_connection",
-                user_message_params={"name": self.profile.name},
+            raise self._incompatible_server(
+                f"Remote server uses protocol {protocol_version!r}. "
+                f"noScribe requires protocol {NOSCRIBE_HTTP_API_PROTOCOL_VERSION}."
+            )
+        raw_features = payload.get("features", [])
+        if not isinstance(raw_features, list) or not all(
+            isinstance(feature, str) for feature in raw_features
+        ):
+            raise self._incompatible_server("Remote server features must be a list of strings.")
+        if "queued_workflows" not in raw_features:
+            raise self._incompatible_server(
+                "Remote server does not advertise queued jobs (queued_workflows)."
             )
         raw_models = payload.get("data", payload.get("models"))
         if not isinstance(raw_models, list):
@@ -595,78 +508,11 @@ class RemoteHttpPlugin:
             ))
         if not models:
             raise InferenceWorkerError("Remote server offers no supported inference models.")
-        raw_features = payload.get("features") or []
-        if not isinstance(raw_features, list) or not all(
-            isinstance(feature, str) for feature in raw_features
-        ):
-            raise InferenceWorkerError("Remote server features must be a list of strings.")
         return (
             tuple(models),
             str(payload.get("server_version") or "unknown"),
             frozenset(raw_features),
         )
-
-    def _stream_audio_request(
-        self,
-        endpoint: str,
-        audio_path: str,
-        fields: dict[str, str],
-        is_cancelled: Callable[[], bool],
-    ) -> Iterable[dict]:
-        self._cancel_event.clear()
-        path = Path(audio_path)
-        if path.suffix.lower() != ".flac":
-            raise InferenceWorkerError(
-                "Remote inference requires a locally prepared FLAC audio file."
-            )
-        mime_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        try:
-            with path.open("rb") as audio_stream:
-                response = self._session.post(
-                    f"{self.profile.url}{endpoint}",
-                    headers=self._headers(),
-                    data=fields,
-                    files={"file": (path.name, audio_stream, mime_type)},
-                    stream=True,
-                    timeout=_REQUEST_TIMEOUT,
-                )
-            self._raise_for_status(response, "Remote inference request failed")
-            with self._active_lock:
-                self._active_response = response
-                self._active_job_id = response.headers.get("X-noScribe-Job-ID")
-            try:
-                for line in _iter_lines(response):
-                    if self._cancel_event.is_set() or is_cancelled():
-                        self.cancel()
-                        raise InferenceCancelled("Inference canceled")
-                    if not line:
-                        continue
-                    try:
-                        event = json.loads(line)
-                        yield validate_worker_event(event)
-                    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-                        raise InferenceWorkerError(
-                            f"Invalid event from remote backend: {error}"
-                        ) from error
-            finally:
-                response.close()
-                with self._active_lock:
-                    if self._active_response is response:
-                        self._active_response = None
-                        self._active_job_id = None
-        except InferenceCancelled:
-            raise
-        except InferenceWorkerError as error:
-            if not error.user_message_id:
-                error.user_message_id = "err_remote_backend_connection"
-                error.user_message_params = {"name": self.profile.name}
-            raise
-        except (OSError, requests.RequestException) as error:
-            if self._cancel_event.is_set() or is_cancelled():
-                raise InferenceCancelled("Inference canceled") from error
-            raise self._remote_connection_error(
-                f"Remote inference request failed: {error}"
-            ) from error
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -700,6 +546,13 @@ class RemoteHttpPlugin:
         raise InferenceWorkerError(
             f"{prefix} (HTTP {response.status_code}){suffix}",
             user_message_id="err_remote_backend_connection",
+            user_message_params={"name": self.profile.name},
+        )
+
+    def _incompatible_server(self, message: str) -> InferenceWorkerError:
+        return InferenceWorkerError(
+            message,
+            user_message_id="err_remote_backend_protocol",
             user_message_params={"name": self.profile.name},
         )
 
@@ -754,19 +607,6 @@ def _iter_lines(response):
         del buffer[:start]
     if buffer:
         yield bytes(buffer)
-
-
-def _form_bool(value: bool) -> str:
-    return "true" if value else "false"
-
-
-def _diarization_segment(value: dict) -> DiarizationSegment:
-    return DiarizationSegment(
-        start_ms=round(float(value.get("start") or 0) * 1000),
-        end_ms=round(float(value.get("end") or 0) * 1000),
-        label=str(value.get("speaker") or value.get("label") or ""),
-        extensions=dict(value.get("extensions") or {}),
-    )
 
 
 def _required_response_string(value: dict, key: str) -> str:
