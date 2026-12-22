@@ -3596,6 +3596,9 @@ def transcribe(audio_path, language="de", need_timestamps=True,
                                              if aligner_pool is not None else None),
                                    want_lang=want)
         if not text:
+            # Nothing to align or emit, but the pass is done all the same: the
+            # bar must not wait at the decode's estimate.
+            _emit_progress(a1 / n_samples * 100)
             continue
         # Before anything reads the text: a pass that silently dropped its
         # opening is not otherwise detectable, and the words are simply gone

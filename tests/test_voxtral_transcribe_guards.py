@@ -138,6 +138,15 @@ def test_an_empty_file_is_an_empty_transcript(monkeypatch, tmp_path):
     assert info["duration"] == 0.0
 
 
+def test_a_pass_without_text_still_moves_the_bar(stubbed):
+    """A pass the model returned nothing for left the loop before its progress
+    was reported, so when the last passes of a file were silent the bar stopped
+    at the last one that had text -- here at a third of the file."""
+    seen = []
+    stubbed(_Vox(GERMAN, ""), 180, progress_cb=seen.append)
+    assert seen[-1] == 100, seen
+
+
 # --------------------------------------------------------------------------- #
 # ram_reserve_gb=0
 # --------------------------------------------------------------------------- #
