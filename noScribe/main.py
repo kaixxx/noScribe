@@ -37,12 +37,12 @@ import urllib
 import urllib.parse
 import wave
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from functools import partial
 from pathlib import Path
 from subprocess import Popen, run
 from tempfile import TemporaryDirectory
-from threading import Thread, get_ident
+from threading import Event, Thread, get_ident
 
 import AdvancedHTMLParser
 import appdirs
@@ -3547,15 +3547,23 @@ class App(ctk.CTk):
                     # Silero runs beside the engine worker: nothing needs its
                     # pauses before the first segment, and ahead of the worker
                     # it held up every job by ~10 s per audio hour (M1 Max).
-                    def detect_speech():
+                    # A daemon thread, unlike an executor's, does not hold up quitting.
+                    def detect_speech(result, audio_read):
                         nonlocal audio_array
-                        audio, audio_array = audio_array, None  # not held for the whole job
-                        if audio is None:
-                            audio = decode_audio(primary_audio_file, sampling_rate=sampling_rate)
-                        return get_speech_timestamps(audio, vad_parameters)
-                    executor = ThreadPoolExecutor(max_workers=1)
-                    vad_future = executor.submit(detect_speech)
-                    executor.shutdown(wait=False)  # its thread ends with this one task
+                        try:
+                            try:
+                                audio, audio_array = audio_array, None  # not held for the whole job
+                                if audio is None:
+                                    audio = decode_audio(primary_audio_file, sampling_rate=sampling_rate)
+                            finally:
+                                audio_read.set()
+                            result.set_result(get_speech_timestamps(audio, vad_parameters))
+                        except BaseException as e:
+                            result.set_exception(e)
+                    vad_future = Future()
+                    audio_read = Event()
+                    # As arguments: a retry on the CPU rebinds both names.
+                    Thread(target=detect_speech, args=(vad_future, audio_read), daemon=True).start()
 
                     def adjust_for_pause(segment):
                         """Adjusts start and end of segment if it falls into a pause
@@ -3831,6 +3839,8 @@ class App(ctk.CTk):
                         else:
                             raise
                     finally:
+                        # Windows cannot delete the temporary audio while it is open.
+                        audio_read.wait()
                         if not first_segment:
                             if speaker.startswith('//') and p.lastElementChild:
                                 p.lastElementChild.appendText('//')
