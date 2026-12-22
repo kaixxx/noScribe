@@ -16,7 +16,7 @@ import pytest
 REPO = str(Path(__file__).resolve().parent.parent)
 
 # Both are ctx.Process targets, so both are re-imported in a spawn child.
-WORKER_MODULES = ["noScribe.plugins.local_pyannote.worker", "noScribe.plugins.local_nemotron.worker", "noScribe.crispasr_mp_worker", "noScribe.faster_whisper_mp_worker"]
+WORKER_MODULES = ["noScribe.plugins.local_pyannote.worker", "noScribe.plugins.local_nemotron.worker", "noScribe.plugins.local_crispasr.worker", "noScribe.plugins.local_faster_whisper.worker"]
 
 
 def _without_comments(text):

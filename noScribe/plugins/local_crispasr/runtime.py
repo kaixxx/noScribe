@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryFile
 
-from .asr_assets import BUNDLED, COHERE_LANGUAGES
+from ...asr_assets import BUNDLED, COHERE_LANGUAGES
 
 RATE = 16000
 
@@ -112,8 +112,8 @@ def windows(source, seconds=180):
 
 def segments(text, words, offset, language):
     """Restore exact spaces/punctuation before handing words to SentenceX."""
-    from .inference import TranscriptionSegment
-    from .plugins.local_nemotron.segmentation import WordSpans
+    from ...inference import TranscriptionSegment
+    from ..local_nemotron.segmentation import WordSpans
     if not text.strip():
         return
     timed = []

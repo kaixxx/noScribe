@@ -7,10 +7,12 @@ from typing import Mapping
 from pathlib import Path
 
 from ..inference import InferenceWorkerError, LocalInferenceBackend, LocalWorkerSettings
+from .local_faster_whisper import LocalFasterWhisperPlugin
+from .local_faster_whisper.settings import FasterWhisperWorkerSettings
 from .local_nemotron import LocalNemotronPlugin
 from .local_nemotron.settings import NemotronWorkerSettings
-from .local_whisper import LocalWhisperPlugin
-from .local_whisper.settings import WhisperWorkerSettings
+from .local_crispasr import LocalCrispASRPlugin
+from .local_crispasr.settings import CrispASRWorkerSettings
 from .settings import PluginSettingsStore
 from .remote_http import NOSCRIBE_HTTP_DRIVER, RemoteHttpPlugin
 from .remote_profiles import RemoteBackendProfile
@@ -30,7 +32,7 @@ class RemoteBackendRegistrationError:
 
 
 def create_builtin_registry(
-    whisper_models: Mapping[str, str],
+    model_paths: Mapping[str, str],
     settings: LocalWorkerSettings | None = None,
     settings_dir: Path | None = None,
     *,
@@ -38,26 +40,33 @@ def create_builtin_registry(
 ) -> BackendRegistry:
     """Create the registry without treating built-ins as special at runtime."""
     store = PluginSettingsStore(settings_dir) if settings_dir is not None else None
-    whisper_settings = WhisperWorkerSettings.from_mapping(
-        store.load("local-whisper") if store else {},
-        defaults=WhisperWorkerSettings(
+    faster_settings = FasterWhisperWorkerSettings.from_mapping(
+        store.load("local-faster-whisper") if store else {},
+        defaults=FasterWhisperWorkerSettings(
+            device="cpu" if settings.force_whisper_cpu else "auto",
+            cpu_threads=settings.cpu_threads, vad_threshold=settings.vad_threshold,
+        ) if settings is not None else None,
+    )
+    crispasr_settings = CrispASRWorkerSettings.from_mapping(
+        store.load("local-crispasr") if store else {},
+        defaults=CrispASRWorkerSettings(
             device="cpu" if settings.force_whisper_cpu else "auto",
             cpu_threads=settings.cpu_threads,
             vad_threshold=settings.vad_threshold,
         ) if settings is not None else None,
     )
     if settings is not None:
-        settings.cpu_threads = whisper_settings.cpu_threads
-        settings.vad_threshold = whisper_settings.vad_threshold
-        settings.force_whisper_cpu = whisper_settings.device == "cpu"
-    host = LocalInferenceBackend(
-        whisper_models=whisper_models, settings=settings, whisper_settings=whisper_settings,
-    )
+        settings.cpu_threads = crispasr_settings.cpu_threads
+        settings.vad_threshold = crispasr_settings.vad_threshold
+    host = LocalInferenceBackend(settings=settings)
+    crispasr_models = {name: path for name, path in model_paths.items() if not Path(path).is_dir()}
+    faster_models = {name: path for name, path in model_paths.items() if Path(path).is_dir()}
     nemotron_settings = NemotronWorkerSettings.from_mapping(
         store.load("local-nemotron") if store else {}, defaults=nemotron_defaults,
     )
     return BackendRegistry([
-        LocalWhisperPlugin(host, whisper_models, settings_store=store),
+        LocalCrispASRPlugin(host, crispasr_models, settings=crispasr_settings, settings_store=store),
+        LocalFasterWhisperPlugin(host, faster_models, settings=faster_settings, settings_store=store),
         LocalNemotronPlugin(host, settings=nemotron_settings, settings_store=store),
     ])
 

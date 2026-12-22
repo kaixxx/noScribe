@@ -205,7 +205,7 @@ def _job_options(
     if model == "whisper-1":
         model = defaults.model
     elif model == "precise":
-        model = "local-whisper/precise"
+        model = "local-crispasr/precise"
     try:
         task = JobTask("transcription", model, {
             "language": language,

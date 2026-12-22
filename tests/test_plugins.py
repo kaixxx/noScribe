@@ -189,16 +189,16 @@ def test_registry_routes_supported_atomic_workflow():
 
 def test_builtin_plugins_load_manifests_and_advertise_models():
     registry = create_builtin_registry(
-        {"precise": "models/precise", "custom": "models/custom"},
+        {"precise": "models/precise/model.gguf", "custom": "models/custom.gguf"},
         LocalWorkerSettings(),
     )
 
     manifests = {manifest.id: manifest for manifest in registry.list_plugins()}
-    assert manifests["local-whisper"].execution.type is ExecutionType.BUILTIN
+    assert manifests["local-crispasr"].execution.type is ExecutionType.BUILTIN
     assert manifests["local-nemotron"].execution.type is ExecutionType.BUILTIN
     assert {str(model.ref) for model in registry.list_models("transcription")} == {
-        "local-whisper:precise",
-        "local-whisper:custom",
+        "local-crispasr:precise",
+        "local-crispasr:custom",
     }
     assert [
         str(model.ref) for model in registry.list_models("diarization")

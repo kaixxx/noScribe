@@ -196,7 +196,7 @@ def test_segment_logs_metadata_without_text(app, tmp_path, monkeypatch, capsys, 
 def test_local_cpu_retry_restarts_document_and_next_job_uses_gpu(app, tmp_path, monkeypatch):
     from noScribe.worker_errors import WorkerError, error_result
     monkeypatch.setattr(m, 'force_whisper_cpu', False)
-    settings = app.inference_backend.get('local-whisper').settings
+    settings = app.inference_backend.get('local-crispasr').settings
     settings.device = 'auto'
     attempts = []
 
@@ -331,7 +331,7 @@ def test_nemotron_workflow_uses_detected_language_for_passages(app, tmp_path, mo
 
 def test_default_diarization_does_not_select_pyannote_on_an_older_server(app, monkeypatch):
     pyannote = ModelRef('test-server', 'local-pyannote/default')
-    whisper = ModelRef('test-server', 'local-whisper/precise')
+    whisper = ModelRef('test-server', 'local-crispasr/precise')
     monkeypatch.setattr(app.inference_backend, 'list_models',
                         lambda capability: [SimpleNamespace(ref=pyannote, engine='pyannote')])
     assert m.select_diarization_model(app.inference_backend, whisper) == ModelRef('local-nemotron', 'default')

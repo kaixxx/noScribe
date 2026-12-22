@@ -3,7 +3,7 @@
 Version 3 of the native HTTP API uses the `/noscribe` namespace. Update the
 server, reverse proxy, and desktop client together when migrating from version 2.
 
-The server reuses the same `local-whisper` and `local-nemotron` plugins as the
+The server reuses the same `local-crispasr`, `local-faster-whisper` and `local-nemotron` plugins as the
 desktop application. It accepts atomic workflows containing transcription,
 diarization, or both. A single execution slot serializes all workflows on CPU
 and GPU alike.
@@ -46,6 +46,12 @@ Run `python -m noScribe.asr_assets` to install the verified Cohere and Silero fi
 The historical `whisper_models_dir` accepts CrispASR GGUF and Whisper GGML files as well as [local faster-whisper directories](../../docs/crispasr.md#custom-faster-whisper-models). Worker settings belong to the server administrator and are
 not taken from the desktop configuration or remote job options.
 
+CrispASR model files are advertised under `local-crispasr/<model>`;
+complete CTranslate2 model directories under `local-faster-whisper/<model>`.
+Each ASR plugin has its own settings file. The previous development-only
+`local-whisper` IDs and settings file are not supported; update the desktop
+and server together and use the new plugin defaults or configure new files.
+
 We recommend also installing **Whisper - more languages** (Whisper large-v3-turbo)
 so users can transcribe languages outside the Cohere models' language set.
 An administrator should install it before offering the server to users.
@@ -61,7 +67,7 @@ This explicitly downloads the pinned model into
 in that configured directory. For an offline server, run the download on a
 connected preparation machine and transfer the verified subdirectory.
 Restart the server afterward; the model is advertised as
-`local-whisper/Whisper - more languages` and runs through CrispASR.
+`local-crispasr/Whisper - more languages` and runs through CrispASR.
 Neither server startup nor a frontend model selection downloads missing models.
 
 Each plugin reads its own YAML file from `plugin_settings_dir`, defaulting to
@@ -70,11 +76,15 @@ setting are resolved against the server configuration file, not the working
 directory. For example:
 
 ```yaml
-# plugin-settings/local-whisper.yml
+# plugin-settings/local-crispasr.yml
 device: cpu
 cpu_threads: 8
 vad_threshold: 0.5
 ```
+
+Use a separate `plugin-settings/local-faster-whisper.yml` for CTranslate2
+models, with `device: auto` (or `cpu`/`cuda`), `cpu_threads: 4` and
+`vad_threshold: 0.5` as its defaults. Its settings do not affect CrispASR.
 
 ```yaml
 # plugin-settings/local-nemotron.yml
@@ -112,7 +122,7 @@ intend to retain. The CUDA Python package set is pinned in
 the CUDA lock or the server dependencies. For GPU access, the host
 needs an NVIDIA driver for the RTX 5090 and CUDA 12.8 plus the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
-On the RTX 5090, use `local-whisper/precise` for the first GPU smoke test.
+On the RTX 5090, use `local-crispasr/precise` for the first GPU smoke test.
 
 The image includes both Cohere variants under `/opt/noscribe/models`
 (`precise/` and `fast/`). The build downloads them at fixed revisions and
@@ -152,7 +162,7 @@ The image runs `python -m noScribe.server --config /etc/noscribe/server.yml` as
 UID/GID 1000. The whole configuration directory is mounted read-only so the two
 plugin YAML files remain alongside `server.yml`. Make the directories
 traversable and the files readable by UID 1000. To require GPU inference, set
-`device: cuda` in both `plugin-settings/local-whisper.yml` and
+`device: cuda` in both `plugin-settings/local-crispasr.yml` and
 `plugin-settings/local-nemotron.yml`. For additional ASR models, mount a
 directory of complete model subdirectories read-only and set
 `whisper_models_dir` to its absolute container path. This replaces the configured
@@ -266,7 +276,7 @@ Content-Type: application/json
     },
     {
       "type": "transcription",
-      "model": "local-whisper/precise",
+      "model": "local-crispasr/precise",
       "options": {"language": "de"}
     }
   ],
@@ -356,7 +366,7 @@ print(transcript.text)
 
 Send a multipart `file` containing WAV, MP3, M4A, FLAC or Ogg Opus audio.
 `whisper-1` selects the configured default model. `precise` selects
-`local-whisper/precise`, and qualified transcription model IDs from
+`local-crispasr/precise`, and qualified transcription model IDs from
 `/noscribe/models` are also accepted. Raw HTTP requests may omit `model`.
 Pass an optional two-letter language code or `auto` and choose `json`,
 `text`, `srt` or `vtt` via `response_format`. The default JSON response contains
@@ -369,7 +379,7 @@ The `openai_transcription` section in
 default model, language, filler-word handling and response format. Set
 `language: auto` to detect the language. Set `response_format: srt` or
 `response_format: vtt` to return timestamps by default. Choose an installed
-transcription model if this server does not offer `local-whisper/precise`.
+transcription model if this server does not offer `local-crispasr/precise`.
 
 The endpoint stages the multipart upload in the runtime directory before
 joining the shared job queue. The request remains open while it waits and

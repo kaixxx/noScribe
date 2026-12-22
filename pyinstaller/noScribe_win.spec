@@ -28,7 +28,7 @@ noScribe_datas += [
 ('../prompts/prompt_nd.yml', 'prompts/'), 
 ('../README.md', '.')]
 noScribe_datas += collect_data_files('customtkinter')
-noScribe_datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_whisper/backend.json'])
+noScribe_datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_crispasr/backend.json', 'local_faster_whisper/backend.json'])
 noScribe_datas += copy_metadata('AdvancedHTMLParser')
 
 

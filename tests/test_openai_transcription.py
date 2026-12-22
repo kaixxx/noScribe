@@ -31,7 +31,7 @@ class Processor:
         self.jobs = []
 
     def validate_tasks(self, tasks):
-        if tasks[0].model not in {"local-whisper/precise", "local-whisper/custom"}:
+        if tasks[0].model not in {"local-crispasr/precise", "local-crispasr/custom"}:
             raise ValueError("Unknown model")
 
     def process(self, job, audio_path, emit, is_cancelled):
@@ -63,7 +63,7 @@ def test_default_request_transcribes_without_metadata_and_replaces_cpu_retry_seg
     assert response.headers["cache-control"] == "no-store"
     [job] = processor.jobs
     assert job.tasks == (JobTask(
-        "transcription", "local-whisper/precise", {"language": None, "include_disfluencies": False}
+        "transcription", "local-crispasr/precise", {"language": None, "include_disfluencies": False}
     ),)
     assert not list(tmp_path.iterdir())
 
@@ -77,14 +77,14 @@ def test_default_request_transcribes_without_metadata_and_replaces_cpu_retry_seg
     ],
 )
 def test_formats_and_language_override(tmp_path, response_format, content_type, first_cue):
-    app, processor = _app(tmp_path, model="local-whisper/custom", language="de",
+    app, processor = _app(tmp_path, model="local-crispasr/custom", language="de",
                           include_disfluencies=True, response_format="vtt")
     response = _post(TestClient(app), model="whisper-1", language="en", response_format=response_format)
     assert response.status_code == 200
     assert response.headers["content-type"].startswith(content_type)
     assert response.text.startswith(first_cue)
     assert processor.jobs[0].tasks == (JobTask(
-        "transcription", "local-whisper/custom", {"language": "en", "include_disfluencies": True}
+        "transcription", "local-crispasr/custom", {"language": "en", "include_disfluencies": True}
     ),)
 
 
@@ -140,7 +140,7 @@ def test_multipart_can_be_split_across_chunks_with_file_before_fields(tmp_path):
 
 def test_openai_request_queues_behind_a_native_job(tmp_path):
     scheduler = JobScheduler()
-    native = scheduler.submit((JobTask("transcription", "local-whisper/precise"),),
+    native = scheduler.submit((JobTask("transcription", "local-crispasr/precise"),),
                               audio_filename="native.flac", audio_size=1)
     app, processor = _app(tmp_path, scheduler=scheduler, max_pending_requests=1)
     responses = []
@@ -166,7 +166,7 @@ def test_openai_request_queues_behind_a_native_job(tmp_path):
 
 def test_full_shared_queue_returns_429_and_removes_staged_audio(tmp_path):
     scheduler = JobScheduler(max_queued=0)
-    scheduler.submit((JobTask("transcription", "local-whisper/precise"),),
+    scheduler.submit((JobTask("transcription", "local-crispasr/precise"),),
                      audio_filename="native.flac", audio_size=1)
     app, processor = _app(tmp_path, scheduler=scheduler)
     response = _post(TestClient(app))
@@ -192,7 +192,7 @@ def test_disconnect_releases_job_and_upload(tmp_path, queued):
             cancelled.set()
 
     scheduler = JobScheduler()
-    native = scheduler.submit((JobTask("transcription", "local-whisper/precise"),),
+    native = scheduler.submit((JobTask("transcription", "local-crispasr/precise"),),
                               audio_filename="native.flac", audio_size=1) if queued else None
     app, _ = _app(tmp_path, processor=BlockingProcessor(), scheduler=scheduler)
     form = (
@@ -274,7 +274,7 @@ def test_real_server_processor_decodes_audio_and_reports_invalid_audio(tmp_path)
     class Registry:
         def list_models(self):
             return [ModelDescriptor(
-                ref=ModelRef("local-whisper", "precise"), display_name="precise",
+                ref=ModelRef("local-crispasr", "precise"), display_name="precise",
                 engine="whisper", capabilities=frozenset({"transcription"}),
             )]
 

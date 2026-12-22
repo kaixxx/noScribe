@@ -1,12 +1,12 @@
 {
-  "id": "local-whisper",
-  "name": "Local ASR",
+  "id": "local-crispasr",
+  "name": "CrispASR",
   "version": "1.0.0",
   "protocol_version": 1,
   "engine": "crispasr",
   "execution": {
     "type": "builtin",
-    "adapter": "local-whisper"
+    "adapter": "local-crispasr"
   },
   "capabilities": [
     "transcription",

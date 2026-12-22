@@ -24,7 +24,7 @@ def transcription_language(value: str) -> str | None:
 
 @dataclass(frozen=True)
 class OpenAITranscriptionConfig:
-    model: str = "local-whisper/precise"
+    model: str = "local-crispasr/precise"
     language: str = "auto"
     include_disfluencies: bool = False
     response_format: str = "json"

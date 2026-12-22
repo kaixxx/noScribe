@@ -39,7 +39,7 @@ def test_openai_transcription_defaults_can_be_configured_in_yaml(tmp_path):
     config_path = tmp_path / "server.yml"
     config_path.write_text(
         "openai_transcription:\n"
-        "  model: local-whisper/custom\n"
+        "  model: local-crispasr/custom\n"
         "  language: de\n"
         "  include_disfluencies: true\n"
         "  response_format: srt\n"
@@ -47,7 +47,7 @@ def test_openai_transcription_defaults_can_be_configured_in_yaml(tmp_path):
         encoding="utf-8",
     )
     settings = load_server_config(config_path).openai_transcription
-    assert settings.model == "local-whisper/custom"
+    assert settings.model == "local-crispasr/custom"
     assert settings.language == "de"
     assert settings.include_disfluencies is True
     assert settings.response_format == "srt"

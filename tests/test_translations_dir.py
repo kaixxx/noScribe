@@ -67,6 +67,6 @@ def test_trans_folder_is_not_a_temporary_copy():
 
 def test_whisper_worker_leaves_translation_to_the_consumer():
     source = _without_comments(
-        (REPO / 'noScribe' / 'crispasr_mp_worker.py').read_text(encoding='utf-8'))
+        (REPO / 'noScribe' / 'plugins' / 'local_crispasr' / 'worker.py').read_text(encoding='utf-8'))
     assert 'i18n' not in source
     assert 'impres.files("trans")' not in source

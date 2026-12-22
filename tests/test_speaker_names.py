@@ -64,13 +64,13 @@ def test_real_job_carries_the_mapping_state():
 def test_job_stores_backend_independent_inference_options():
     job = m.create_transcription_job(
         language_name="de",
-        transcription_model="local-whisper:custom",
+        transcription_model="local-crispasr:custom",
         speaker_detection="3",
     )
 
     assert job.language == "de"
     assert not job.multilingual
-    assert str(job.transcription_model) == "local-whisper:custom"
+    assert str(job.transcription_model) == "local-crispasr:custom"
     assert job.diarization_enabled
     assert job.num_speakers == 3
     assert not hasattr(job, "whisper_compute_type")

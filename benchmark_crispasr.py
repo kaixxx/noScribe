@@ -9,7 +9,7 @@ import numpy as np
 import soundfile
 
 from noScribe.asr_assets import BUNDLED, ROOT
-from noScribe.asr_runtime import RATE, configure, select_device
+from noScribe.plugins.local_crispasr.runtime import RATE, configure, select_device
 
 
 def benchmark(wav, preset, requested, threads):

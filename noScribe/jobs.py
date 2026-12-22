@@ -8,7 +8,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from .inference import LOCAL_NEMOTRON_BACKEND, LOCAL_WHISPER_BACKEND
+from .inference import LOCAL_NEMOTRON_BACKEND, LOCAL_CRISPASR_BACKEND
 from .models import ModelRef
 
 
@@ -54,7 +54,7 @@ class TranscriptionJob:
 
         self.language: Optional[str] = None
         self.multilingual: bool = False
-        self.transcription_model = ModelRef(LOCAL_WHISPER_BACKEND, 'precise')
+        self.transcription_model = ModelRef(LOCAL_CRISPASR_BACKEND, 'precise')
         self.diarization_model = ModelRef(LOCAL_NEMOTRON_BACKEND, 'default')
 
         self.diarization_enabled: bool = True

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import queue as pyqueue
-from pathlib import Path
 import threading
 import time
 from dataclasses import dataclass, field
@@ -43,7 +42,8 @@ def _never_cancel() -> bool:
     return False
 
 
-LOCAL_WHISPER_BACKEND = "local-whisper"
+LOCAL_CRISPASR_BACKEND = "local-crispasr"
+LOCAL_FASTER_WHISPER_BACKEND = "local-faster-whisper"
 LOCAL_DIARIZATION_BACKEND = "local-pyannote"
 LOCAL_NEMOTRON_BACKEND = "local-nemotron"
 
@@ -273,36 +273,19 @@ class InferenceWorkerError(RuntimeError):
 class LocalInferenceBackend:
     """Run ASR and diarization workers outside the GUI layer."""
 
-    def __init__(
-        self,
-        whisper_models: Optional[Mapping[str, str]] = None,
-        settings: Optional[LocalWorkerSettings] = None,
-        *,
-        whisper_settings=None,
-    ):
-        from .plugins.local_whisper.settings import WhisperWorkerSettings
-
+    def __init__(self, settings: Optional[LocalWorkerSettings] = None):
         self._lock = threading.Lock()
         self._process = None
         self._queue = None
         self._cancel_event = threading.Event()
-        self._whisper_models = dict(whisper_models or {})
         self.settings = settings or LocalWorkerSettings()
-        self.whisper_settings = whisper_settings or WhisperWorkerSettings(
-            device="cpu" if self.settings.force_whisper_cpu else "auto",
-            cpu_threads=self.settings.cpu_threads,
-            vad_threshold=self.settings.vad_threshold,
-        )
 
-    def register_asr_model(self, name, path):
-        self._whisper_models[name] = path
+    def reset_cancel(self):
+        self._cancel_event.clear()
 
-    def force_cpu(self, component: str) -> None:
-        if component == "whisper":
-            self.settings.force_whisper_cpu = True
-            self.whisper_settings.device = "cpu"
-        else:
-            raise ValueError(f"Unknown inference component: {component}")
+    @property
+    def cancelled(self):
+        return self._cancel_event.is_set()
 
     def cancel(self) -> None:
         """Signal the reader; it owns termination and queue cleanup."""
@@ -311,73 +294,13 @@ class LocalInferenceBackend:
     def close(self) -> None:
         self.cancel()
 
-    def transcribe(
-        self,
-        request: TranscriptionRequest,
-        on_segment: Callable[[TranscriptionSegment], None],
-        on_log: LogCallback = _ignore_log,
-        on_status: StatusCallback = _ignore_status,
+    def run_transcription_worker(
+        self, entrypoint, worker_args, on_segment,
+        on_log: LogCallback = _ignore_log, on_status: StatusCallback = _ignore_status,
         on_progress: TranscriptionProgressCallback = _ignore_transcription_progress,
         is_cancelled: CancelCallback = _never_cancel,
-        *,
-        device_override: str | None = None,
-    ) -> TranscriptionInfo:
-        self._cancel_event.clear()
-        if request.model.backend_id != LOCAL_WHISPER_BACKEND:
-            raise ValueError(
-                f"Backend {request.model.backend_id!r} cannot be handled locally."
-            )
-        try:
-            model_path = self._whisper_models[request.model.model_id]
-        except KeyError as error:
-            raise ValueError(f"Unknown local Whisper model: {request.model}") from error
-
-        # Discovery registers complete CTranslate2 directories and individual
-        # CrispASR files. The child rechecks the directory before loading it.
-        if Path(model_path).is_dir():
-            from .faster_whisper_mp_worker import whisper_proc_entrypoint
-        else:
-            from .crispasr_mp_worker import whisper_proc_entrypoint
-
-        worker_args = {
-            "model_path": model_path,
-            "device": device_override or self.whisper_settings.device,
-            "cpu_threads": self.whisper_settings.cpu_threads,
-            "audio_path": request.audio_path,
-            "language": request.language,
-            "multilingual": request.multilingual,
-            "include_disfluencies": request.include_disfluencies,
-            "vad_threshold": self.whisper_settings.vad_threshold,
-            "mark_chunk_boundaries": self.whisper_settings.mark_chunk_boundaries,
-            "diarization": request.diarization.to_mapping() if request.diarization is not None else None,
-            "extensions": request.extensions,
-        }
-
-        last_retry_sample = -1
-        while True:
-            if self._cancel_event.is_set() or is_cancelled():
-                raise InferenceCancelled("Inference canceled")
-            result = self._transcribe_attempt(
-                whisper_proc_entrypoint, worker_args, on_segment, on_log,
-                on_status, on_progress, is_cancelled,
-            )
-            if not result.get("ok"):
-                retry = result.get("retry_window")
-                if (retry is None or result.get("device") != "cuda"
-                        or retry["sample"] <= last_retry_sample
-                        or retry["sample"] < worker_args.get("resume_sample", 0)):
-                    raise WorkerError(result)
-                last_retry_sample = retry["sample"]
-                on_log("warn", "CrispASR CUDA access violation at "
-                       f"{last_retry_sample / 16000:.2f} s. Resuming in a fresh process.")
-                worker_args.update(device="cuda",
-                                   resume_sample=last_retry_sample,
-                                   resume_previous=retry["previous"])
-                continue
-            return TranscriptionInfo.from_mapping(result.get("info") or {})
-
-    def _transcribe_attempt(self, entrypoint, worker_args, on_segment, on_log,
-                            on_status, on_progress, is_cancelled):
+    ):
+        """Run one attempt; model policy and recovery belong to the owning plugin."""
         context = mp.get_context("spawn")
         process, result_queue = start_worker(context, entrypoint, worker_args)
         self._set_active(process, result_queue)

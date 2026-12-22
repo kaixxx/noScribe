@@ -33,7 +33,7 @@ class FakeRegistry:
     def list_models(self, capability=None):
         models = [
             ModelDescriptor(
-                ModelRef("local-whisper", "precise"),
+                ModelRef("local-crispasr", "precise"),
                 "precise",
                 "whisper",
                 frozenset({"transcription", "word_timestamps"}),
@@ -93,7 +93,7 @@ def test_server_gpu_retry_is_per_task_and_respects_explicit_device(component, de
     setattr(registry, 'transcribe' if component == 'transcription' else 'diarize', operation)
     processor = RegistryWorkflowProcessor(registry)
     method = processor._transcribe if component == 'transcription' else processor._diarize
-    model = 'local-whisper/precise' if component == 'transcription' else 'local-pyannote/default'
+    model = 'local-crispasr/precise' if component == 'transcription' else 'local-pyannote/default'
     events = []
     task = JobTask(component, model)
     if device == 'auto':
@@ -123,7 +123,7 @@ def test_server_preserves_both_errors_when_cpu_retry_fails():
     registry.transcribe = fail
     processor = RegistryWorkflowProcessor(registry)
     with pytest.raises(WorkerRetryError) as caught:
-        processor._transcribe(0, JobTask('transcription', 'local-whisper/precise'),
+        processor._transcribe(0, JobTask('transcription', 'local-crispasr/precise'),
                               Path('audio.wav'), lambda _: None, lambda: False)
     assert attempts == ['cuda', 'cpu']
     assert caught.value.gpu_error.device == 'cuda'
@@ -159,7 +159,7 @@ def test_processor_runs_diarization_then_transcription_with_one_audio(tmp_path):
     processor.process(
         _job([
             JobTask("diarization", "local-pyannote/default", {"num_speakers": 2}),
-            JobTask("transcription", "local-whisper/precise", {"language": "en"}),
+            JobTask("transcription", "local-crispasr/precise", {"language": "en"}),
         ]),
         source,
         events.append,
@@ -196,7 +196,7 @@ def test_processor_catalogue_uses_stable_slash_qualified_ids():
     )
 
     assert [model["id"] for model in processor.list_models()] == [
-        "local-whisper/precise",
+        "local-crispasr/precise",
         "local-pyannote/default",
     ]
 
@@ -213,7 +213,7 @@ def test_processor_rejects_unknown_options(tmp_path):
     with pytest.raises(ValueError, match="Unsupported transcription options"):
         processor.process(
             _job([JobTask(
-                "transcription", "local-whisper/precise", {"device": "cuda"}
+                "transcription", "local-crispasr/precise", {"device": "cuda"}
             )]),
             source,
             lambda _event: None,
@@ -273,7 +273,7 @@ def test_opus_validator_checks_container_codec_and_duration(tmp_path):
 
 
 def test_server_workers_use_plugin_defaults_without_settings_files(tmp_path):
-    from noScribe.plugins.local_whisper.settings import WhisperWorkerSettings
+    from noScribe.plugins.local_crispasr.settings import CrispASRWorkerSettings
     from noScribe.plugins.local_nemotron.settings import NemotronWorkerSettings
 
     model = tmp_path / "precise"
@@ -284,8 +284,8 @@ def test_server_workers_use_plugin_defaults_without_settings_files(tmp_path):
         plugin_settings_dir=tmp_path / "plugin-settings",
     ))
 
-    whisper_host = registry.get("local-whisper")._host
+    whisper_host = registry.get("local-crispasr")._host
     nemotron = registry.get("local-nemotron")
     assert whisper_host is nemotron._host
-    assert whisper_host.whisper_settings == WhisperWorkerSettings()
+    assert registry.get("local-crispasr").settings == CrispASRWorkerSettings()
     assert nemotron.settings == NemotronWorkerSettings()

@@ -1,0 +1,17 @@
+{
+  "id": "local-faster-whisper",
+  "name": "faster-whisper",
+  "version": "1.0.0",
+  "protocol_version": 1,
+  "engine": "faster-whisper",
+  "execution": {
+    "type": "builtin",
+    "adapter": "local-faster-whisper"
+  },
+  "capabilities": [
+    "transcription",
+    "word_timestamps",
+    "language_detection",
+    "multilingual"
+  ]
+}

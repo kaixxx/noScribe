@@ -3,14 +3,14 @@ import os
 from contextlib import closing
 from pathlib import Path
 
-from .worker_errors import WorkerState
+from ...worker_errors import WorkerState
 
 
 def whisper_decode(model, pcm, language, args, status):
     """Use the Whisper-specific binding because Session ignores initial_prompt."""
     import importlib.resources as resources
     import yaml
-    from .asr_assets import VAD_PATH
+    from ...asr_assets import VAD_PATH
     if not language or language == "auto":
         model.transcribe_pcm(pcm[:480000], decode_options={"detect_language": True})
         language = model.detected_language
@@ -44,12 +44,12 @@ def whisper_proc_entrypoint(args: dict, q):
     try:
         state.update("imports")
         # Otherwise Hikari can download its own VAD inside session_open.
-        from .asr_assets import VAD_PATH
+        from ...asr_assets import VAD_PATH
         os.environ["HIKARI_VAD_MODEL"] = str(VAD_PATH)
         import crispasr
         import soundfile
-        from .asr_runtime import RATE, configure, native_diagnostics, segments, select_device, windows
-        from .asr_boundaries import commit_prefix
+        from .runtime import RATE, configure, native_diagnostics, segments, select_device, windows
+        from .boundaries import commit_prefix
 
         path = Path(args["model_path"])
         requested = args.get("device") or "auto"
@@ -172,9 +172,9 @@ def pause_worker(args, queue):
     path, threshold = args
     try:
         import crispasr
-        from .asr_assets import VAD_PATH
+        from ...asr_assets import VAD_PATH
         import soundfile
-        from .asr_runtime import RATE, windows
+        from .runtime import RATE, windows
 
         chunks = []
 
@@ -204,7 +204,7 @@ def pause_boundaries(path, threshold, cancelled):
     import multiprocessing as mp
     import queue
     import time
-    from .worker_channel import start_worker, stop_worker
+    from ...worker_channel import start_worker, stop_worker
     context = mp.get_context("spawn")
     process, channel = start_worker(context, pause_worker, (path, threshold))
     try:

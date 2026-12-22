@@ -7,7 +7,7 @@ import pytest
 import soundfile as sf
 
 from noScribe.asr_assets import Asset, BUNDLED
-from noScribe.asr_runtime import RATE, configure, segments, windows, select_device
+from noScribe.plugins.local_crispasr.runtime import RATE, configure, segments, windows, select_device
 
 
 def test_windows_cover_source_exactly_once(tmp_path):
@@ -87,7 +87,7 @@ def test_invalid_download_leaves_no_model(tmp_path, monkeypatch):
 
 
 def test_device_policy(monkeypatch):
-    monkeypatch.setattr("noScribe.asr_runtime.devices", lambda _: [("vulkan", 2**30)])
+    monkeypatch.setattr("noScribe.plugins.local_crispasr.runtime.devices", lambda _: [("vulkan", 2**30)])
     assert select_device(None, "auto", 2**28, print) == "vulkan"
     assert select_device(None, "cpu", 2**28, print) == "cpu"
     assert select_device(None, "auto", 2**31, print) == "cpu"
@@ -95,7 +95,7 @@ def test_device_policy(monkeypatch):
 @pytest.mark.parametrize("backend,ok", [("cohere_v2", False), ("dolphin", True)])
 def test_only_custom_models_can_use_segment_times(monkeypatch, tmp_path, backend, ok):
     from queue import Queue
-    from noScribe.crispasr_mp_worker import whisper_proc_entrypoint
+    from noScribe.plugins.local_crispasr.worker import whisper_proc_entrypoint
 
     path = tmp_path / "test.wav"
     sf.write(path, np.zeros(2 * RATE), RATE)
@@ -117,11 +117,11 @@ def test_only_custom_models_can_use_segment_times(monkeypatch, tmp_path, backend
 @pytest.mark.parametrize("markers", [False, True])
 def test_cuda_recovery_resumes_after_committed_sentence(monkeypatch, tmp_path, markers):
     from queue import Queue
-    from noScribe.crispasr_mp_worker import whisper_proc_entrypoint
+    from noScribe.plugins.local_crispasr.worker import whisper_proc_entrypoint
 
     path = tmp_path / "long.wav"
     sf.write(path, np.random.default_rng(42).standard_normal(RATE * 410) * 0.1, RATE)
-    monkeypatch.setattr("noScribe.asr_runtime.select_device", lambda *args: "cuda")
+    monkeypatch.setattr("noScribe.plugins.local_crispasr.runtime.select_device", lambda *args: "cuda")
     monkeypatch.setattr("crispasr.set_gpu_backend", lambda *args: None)
     native = SimpleNamespace(text="Ja, ja. Weiter.", words=[
         SimpleNamespace(text="Ja,", start=10, end=40),

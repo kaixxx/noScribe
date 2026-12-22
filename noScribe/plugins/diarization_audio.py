@@ -12,7 +12,7 @@ if platform.system() == "Darwin" and platform.machine() == "x86_64":
 def load_waveform(audio_file):
     """Load the converted WAV as a (channels, frames) float32 tensor and sample rate."""
     # Both imports are deferred so this module stays stdlib-only at import
-    # time, as crispasr_mp_worker does. For torch that is load-bearing beyond
+    # time, as the CrispASR worker does. For torch that is load-bearing beyond
     # tidiness: the OMP/MKL environment above must be set before torch pulls in
     # OpenMP, and main.py imports this module in the GUI process just to reach
     # the entrypoint.

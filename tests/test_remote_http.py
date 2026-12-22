@@ -60,7 +60,7 @@ def _workflow_server(retry=False, api_version=NOSCRIBE_HTTP_API_PROTOCOL_VERSION
                     "client_lease_interval_seconds": 0.1 if lease else 15,
                     "data": [
                         {
-                            "id": "local-whisper/precise",
+                            "id": "local-crispasr/precise",
                             "name": "precise",
                             "engine": "whisper",
                             "capabilities": ["transcription"],
@@ -195,7 +195,7 @@ def test_remote_http_plugin_loads_models_and_streams_transcription(tmp_path):
         info = plugin.transcribe(
             TranscriptionRequest(
                 str(audio_path),
-                ModelRef("ifs-server", "local-whisper/precise"),
+                ModelRef("ifs-server", "local-crispasr/precise"),
                 language="en",
             ),
             on_segment=segments.append,
@@ -205,7 +205,7 @@ def test_remote_http_plugin_loads_models_and_streams_transcription(tmp_path):
 
     assert plugin.manifest.name == "IfS-Server"
     assert [str(model.ref) for model in plugin.list_models()] == [
-        "ifs-server:local-whisper/precise",
+        "ifs-server:local-crispasr/precise",
         "ifs-server:local-pyannote/default",
     ]
     assert segments[0].text == "Hello"
@@ -224,7 +224,7 @@ def test_remote_http_plugin_loads_models_and_streams_transcription(tmp_path):
     assert json.loads(received[1][3]) == {
         "tasks": [{
             "type": "transcription",
-            "model": "local-whisper/precise",
+            "model": "local-crispasr/precise",
             "options": {"multilingual": False, "include_disfluencies": True, "language": "en"},
         }],
         "audio": {"filename": "audio.flac", "size": audio_path.stat().st_size},
@@ -271,7 +271,7 @@ def test_remote_http_plugin_refuses_uncompressed_transport_file(tmp_path):
             plugin.transcribe(
                 TranscriptionRequest(
                     str(audio_path),
-                    ModelRef("ifs-server", "local-whisper/precise"),
+                    ModelRef("ifs-server", "local-crispasr/precise"),
                 ),
                 on_segment=lambda _segment: None,
             )
@@ -376,7 +376,7 @@ def test_remote_http_plugin_queues_combined_workflow_and_uploads_once(
                 str(audio_path),
                 transcription=TranscriptionRequest(
                     str(audio_path),
-                    ModelRef("ifs-server", "local-whisper/precise"),
+                    ModelRef("ifs-server", "local-crispasr/precise"),
                     language="en",
                     multilingual=0,
                     include_disfluencies=1,
@@ -486,7 +486,7 @@ def test_remote_transcription_replaces_partial_output_on_server_retry(tmp_path):
             segments.clear()
 
         try:
-            plugin.transcribe(TranscriptionRequest(str(path), ModelRef('ifs-server', 'local-whisper/precise')),
+            plugin.transcribe(TranscriptionRequest(str(path), ModelRef('ifs-server', 'local-crispasr/precise')),
                               on_segment=segments.append, on_reset=reset)
         finally:
             plugin.close()
@@ -501,7 +501,7 @@ def test_remote_retry_does_not_duplicate_segments_for_consumers_without_reset(tm
         plugin = RemoteHttpPlugin(_profile(url))
         segments = []
         try:
-            plugin.transcribe(TranscriptionRequest(str(path), ModelRef('ifs-server', 'local-whisper/precise')),
+            plugin.transcribe(TranscriptionRequest(str(path), ModelRef('ifs-server', 'local-crispasr/precise')),
                               on_segment=segments.append)
         finally:
             plugin.close()
@@ -536,7 +536,7 @@ def test_remote_cancels_queued_job_with_token_before_upload(tmp_path):
     audio.write_bytes(b"fLaC-test")
     with _workflow_server() as (url, received):
         plugin = RemoteHttpPlugin(_profile(url))
-        request = TranscriptionRequest(str(audio), ModelRef("ifs-server", "local-whisper/precise"))
+        request = TranscriptionRequest(str(audio), ModelRef("ifs-server", "local-crispasr/precise"))
         try:
             with pytest.raises(InferenceCancelled):
                 plugin.transcribe(request, on_segment=lambda _: None, is_cancelled=lambda: True)
@@ -603,7 +603,7 @@ def test_a_large_diarization_result_arrives_whole_and_in_time(tmp_path):
         results = []
         reader = threading.Thread(target=lambda: results.append(plugin.run_workflow(InferenceWorkflowRequest(
             str(audio_path),
-            transcription=TranscriptionRequest(str(audio_path), ModelRef("ifs-server", "local-whisper/precise")),
+            transcription=TranscriptionRequest(str(audio_path), ModelRef("ifs-server", "local-crispasr/precise")),
             diarization=DiarizationRequest(str(audio_path), ModelRef("ifs-server", "local-pyannote/default")),
         ))), daemon=True)
         reader.start()
@@ -626,7 +626,7 @@ def test_silent_server_stream_is_interruptible(tmp_path, monkeypatch, cancel):
     errors = []
     with _workflow_server(stall=release, lease=True) as (url, received):
         plugin = RemoteHttpPlugin(_profile(url))
-        request = TranscriptionRequest(str(audio), ModelRef("ifs-server", "local-whisper/precise"))
+        request = TranscriptionRequest(str(audio), ModelRef("ifs-server", "local-crispasr/precise"))
 
         def run():
             try:

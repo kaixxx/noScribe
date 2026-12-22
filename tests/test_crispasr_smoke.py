@@ -8,6 +8,7 @@ from noScribe.audio.convert import ToFlac
 from noScribe.server.config import ServerConfig
 from noScribe.server.jobs import JobSnapshot, JobState, JobTask
 from noScribe.server.processor import RegistryWorkflowProcessor, create_server_registry
+from noScribe.plugins.settings import PluginSettingsStore
 
 
 @pytest.mark.skipif(not os.environ.get("NOSCRIBE_TEST_ASR"), reason="requires installed GGUFs")
@@ -18,9 +19,12 @@ def test_server_alignment(tmp_path, model):
         converter.stop_after(70000)
         while converter.convert():
             pass
+    PluginSettingsStore(tmp_path / "settings").save("local-crispasr", {
+        "device": os.environ.get("NOSCRIBE_TEST_ASR_DEVICE", "cpu"),
+    })
     processor = RegistryWorkflowProcessor(create_server_registry(ServerConfig(
         runtime_dir=tmp_path / "runtime", plugin_settings_dir=tmp_path / "settings")))
-    task = JobTask("transcription", "local-whisper/" + model,
+    task = JobTask("transcription", "local-crispasr/" + model,
                    {"language": "de", "include_disfluencies": True})
     events = []
     try:

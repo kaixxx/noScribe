@@ -9,7 +9,8 @@ from ..asr_assets import COHERE_LANGUAGES
 from ..audio.convert import ToWav
 from ..inference import (
     DiarizationRequest, DiarizationResult, TranscriptionRequest, InferenceCancelled,
-    LOCAL_WHISPER_BACKEND, LOCAL_DIARIZATION_BACKEND, LOCAL_NEMOTRON_BACKEND, LocalWorkerSettings,
+    LOCAL_CRISPASR_BACKEND, LOCAL_FASTER_WHISPER_BACKEND,
+    LOCAL_DIARIZATION_BACKEND, LOCAL_NEMOTRON_BACKEND, LocalWorkerSettings,
 )
 from ..models import ModelDescriptor, ModelRef
 from ..plugins.registry import BackendRegistry
@@ -242,7 +243,7 @@ class RegistryWorkflowProcessor:
             return operation(request, **callbacks)
         except WorkerError as gpu_error:
             if (callbacks['is_cancelled']() or not gpu_error.allows_cpu_retry
-                    or request.model.backend_id not in {LOCAL_WHISPER_BACKEND, LOCAL_DIARIZATION_BACKEND,
+                    or request.model.backend_id not in {LOCAL_CRISPASR_BACKEND, LOCAL_FASTER_WHISPER_BACKEND, LOCAL_DIARIZATION_BACKEND,
                                                         LOCAL_NEMOTRON_BACKEND}
                     or self.registry.get(request.model.backend_id).settings.device != 'auto'):
                 raise
@@ -289,7 +290,7 @@ def create_server_registry(config) -> BackendRegistry:
 
     model_paths = discover_whisper_models(config.whisper_models_dir)
     registry = create_builtin_registry(
-        whisper_models=model_paths,
+        model_paths=model_paths,
         settings=LocalWorkerSettings(worker_idle_timeout_seconds=config.worker_idle_timeout_seconds),
         settings_dir=config.plugin_settings_dir,
     )

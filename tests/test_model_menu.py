@@ -21,7 +21,8 @@ def _model(backend, model_id):
     ("whisper", "CrispASR"), ("cohere_v2", "CrispASR"), ("faster-whisper", "faster-whisper"),
 ])
 def test_model_details_identify_local_runtime_only(engine, runtime):
-    local = ModelDescriptor(ModelRef("local-whisper", "special"), "special", engine)
+    backend = "local-faster-whisper" if engine == "faster-whisper" else "local-crispasr"
+    local = ModelDescriptor(ModelRef(backend, "special"), "special", engine)
     assert main._model_details(local, "special") == f"special ({runtime})"
     assert main._model_details(_model("remote", "special"), "special (Server)") == "special (Server)"
 
@@ -44,9 +45,9 @@ class Menu:
 @pytest.fixture
 def app(monkeypatch):
     monkeypatch.setattr(main, "t", lambda key, **kwargs: key)
-    models = [_model("local-whisper", "fast"), _model("local-whisper", "precise")]
+    models = [_model("local-crispasr", "fast"), _model("local-crispasr", "precise")]
     local = SimpleNamespace(
-        manifest=SimpleNamespace(id="local-whisper", name="Whisper",
+        manifest=SimpleNamespace(id="local-crispasr", name="Whisper",
                                  execution=SimpleNamespace(type=ExecutionType.BUILTIN)),
         list_models=lambda: models,
     )
@@ -117,7 +118,7 @@ def test_opening_menu_retries_server_that_was_offline_at_startup(app, monkeypatc
 
 def test_missing_last_used_model_prefers_local_precise(app):
     assert main._model_selection_label(app, "server:unavailable") == "precise"
-    assert main._model_selection_label(app, "local-whisper:fast") == "fast"
+    assert main._model_selection_label(app, "local-crispasr:fast") == "fast"
 
 
 def test_server_shutdown_removes_models_and_restart_restores_them(app, monkeypatch):
@@ -187,7 +188,7 @@ def test_refresh_preserves_selection_changed_while_request_was_running(app):
 
 def test_no_precise_model_uses_first_available_or_none(app):
     del app.transcription_model_options["precise"]
-    del app.transcription_model_labels["local-whisper:precise"]
+    del app.transcription_model_labels["local-crispasr:precise"]
     assert main._model_selection_label(app, "server:missing") == "fast"
     app.transcription_model_options.clear()
     app.transcription_model_labels.clear()

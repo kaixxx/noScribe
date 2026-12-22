@@ -65,7 +65,8 @@ def test_chained_error_retains_trace_and_classification():
     ('faster_whisper_mp_worker', 'ctranslate2'), ('crispasr_mp_worker', 'crispasr'), ('pyannote_mp_worker', 'torch'),
 ])
 def test_workers_report_import_errors_before_device_selection(monkeypatch, worker_module, failing_import):
-    from noScribe import crispasr_mp_worker, faster_whisper_mp_worker
+    from noScribe.plugins.local_crispasr import worker as crispasr_mp_worker
+    from noScribe.plugins.local_faster_whisper import worker as faster_whisper_mp_worker
     from noScribe.plugins.local_pyannote import worker as pyannote_mp_worker
     module = {'faster_whisper_mp_worker': faster_whisper_mp_worker,
               'crispasr_mp_worker': crispasr_mp_worker, 'pyannote_mp_worker': pyannote_mp_worker}[worker_module]
@@ -94,9 +95,9 @@ def test_workers_report_import_errors_before_device_selection(monkeypatch, worke
 def test_whisper_reports_selected_device_and_inference_failures(monkeypatch, tmp_path, failed_stage):
     import soundfile
     import numpy as np
-    from noScribe.crispasr_mp_worker import whisper_proc_entrypoint
+    from noScribe.plugins.local_crispasr.worker import whisper_proc_entrypoint
 
-    monkeypatch.setattr('noScribe.asr_runtime.devices', lambda _: [('cuda', 2**32)])
+    monkeypatch.setattr('noScribe.plugins.local_crispasr.runtime.devices', lambda _: [('cuda', 2**32)])
 
     class Model:
         backend = 'test'
@@ -134,6 +135,7 @@ def test_whisper_reports_selected_device_and_inference_failures(monkeypatch, tmp
 @pytest.mark.parametrize('crashed', [False, True])
 def test_parent_preserves_failure_details_and_last_state(monkeypatch, component, crashed):
     import noScribe.inference as inference
+    from noScribe.plugins.local_crispasr import LocalCrispASRPlugin
     failure = error_result(RuntimeError('CUDA out of memory'), 'cuda', 'model_loading')
     messages = [{'type': 'state', 'device': 'cuda', 'stage': 'model_loading'}]
     if not crashed:
@@ -154,11 +156,11 @@ def test_parent_preserves_failure_details_and_last_state(monkeypatch, component,
     process = SimpleNamespace(start=lambda: None, is_alive=lambda: False,
                               exitcode=-11, join=lambda **kw: None, close=lambda: None)
     monkeypatch.setattr(inference, 'start_worker', lambda *args: (process, FakeQueue()))
-    backend = inference.LocalInferenceBackend(whisper_models={'precise': 'model'})
+    backend = inference.LocalInferenceBackend()
     with pytest.raises(WorkerError) as caught:
         if component == 'whisper':
-            backend.transcribe(inference.TranscriptionRequest(
-                'test.wav', inference.ModelRef('local-whisper', 'precise')),
+            LocalCrispASRPlugin(backend, {'precise': 'model'}).transcribe(inference.TranscriptionRequest(
+                'test.wav', inference.ModelRef('local-crispasr', 'precise')),
                 on_segment=lambda segment: None)
         else:
             from noScribe.plugins.local_nemotron import LocalNemotronPlugin

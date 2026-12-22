@@ -49,7 +49,7 @@ import i18n
 import yaml
 from customtkinter.windows.widgets.scaling import CTkScalingBaseClass
 from .asr_assets import COHERE_LANGUAGES, WHISPER, WHISPER_LABEL
-from .crispasr_mp_worker import pause_boundaries
+from .plugins.local_crispasr.worker import pause_boundaries
 from i18n import t
 from PIL import Image
 
@@ -63,7 +63,8 @@ from .inference import (
     InferenceWorkerError,
     LOCAL_DIARIZATION_BACKEND,
     LOCAL_NEMOTRON_BACKEND,
-    LOCAL_WHISPER_BACKEND,
+    LOCAL_CRISPASR_BACKEND,
+    LOCAL_FASTER_WHISPER_BACKEND,
     LocalWorkerSettings,
     TranscriptionRequest,
     TranscriptionSegment,
@@ -380,7 +381,7 @@ def transcription_model_name(model_labels: dict[str, str], model: ModelRef) -> s
 
 
 def _model_details(model, label):
-    if model is None or model.ref.backend_id != LOCAL_WHISPER_BACKEND:
+    if model is None or model.ref.backend_id not in {LOCAL_CRISPASR_BACKEND, LOCAL_FASTER_WHISPER_BACKEND}:
         return label
     runtime = "faster-whisper" if model.engine == "faster-whisper" else "CrispASR"
     return f"{label} ({runtime})"
@@ -443,13 +444,19 @@ def _job_speaker_setting(job: TranscriptionJob) -> str:
     return str(job.num_speakers) if job.num_speakers is not None else 'auto'
 
 
-def _model_ref(value: str) -> ModelRef:
-    """Accept a qualified ref or migrate a legacy bare local model ID."""
-    return (
-        ModelRef.parse(value)
-        if ':' in value
-        else ModelRef(LOCAL_WHISPER_BACKEND, value)
-    )
+def _model_ref(value: str, models=None) -> ModelRef:
+    """Resolve bare local model names using the discovered backend catalogue."""
+    if ':' in value:
+        return ModelRef.parse(value)
+    if models is not None:
+        matches = [model.ref for model in models.values()
+                   if model.ref.model_id == value and model.ref.backend_id in {
+                       LOCAL_CRISPASR_BACKEND, LOCAL_FASTER_WHISPER_BACKEND}]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise ValueError(f'Ambiguous local model name: {value}. Use a qualified reference.')
+    return ModelRef(LOCAL_CRISPASR_BACKEND, value)
 
 
 def confirm_output_override(
@@ -533,7 +540,7 @@ def create_transcription_job(audio_file=None, transcript_file=None, start_time=N
         job.transcription_model = (
             ModelRef.parse(model_value)
             if ':' in model_value
-            else ModelRef(LOCAL_WHISPER_BACKEND, model_value)
+            else ModelRef(LOCAL_CRISPASR_BACKEND, model_value)
         )
     if isinstance(diarization_model, ModelRef):
         job.diarization_model = diarization_model
@@ -662,7 +669,7 @@ Examples:
     parser.add_argument('--language', default=None,
                        help='Language code (e.g., en, de, fr) or "auto" for auto-detection')
     parser.add_argument('--model', default=None,
-                       help='Qualified model reference (for example local-whisper:precise); legacy bare local model IDs are also accepted')
+                       help='Qualified model reference (for example local-crispasr:precise); legacy bare local model IDs are also accepted')
     parser.add_argument('--speaker-detection', choices=['none', 'auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'], default=None,
                        help='Speaker detection/diarization setting')
     parser.add_argument('--speaker-names', default=None,
@@ -897,7 +904,7 @@ def _init_app_state(app):
 
     # Get a list of available transcription models.
     tmp = transcription.WhisperModelManager(app.user_models_dir)
-    app.local_whisper_models = tmp.get_installed_models()
+    app.local_asr_models = tmp.get_installed_models()
     try:
         vad_threshold = float(get_config('voice_activity_detection_threshold', '0.5'))
     except (TypeError, ValueError):
@@ -917,9 +924,9 @@ def _init_app_state(app):
         worker_idle_timeout_seconds=worker_idle_timeout,
     )
     app.inference_backend = create_builtin_registry(
-        whisper_models={
+        model_paths={
             name: str(model.path)
-            for name, model in app.local_whisper_models.items()
+            for name, model in app.local_asr_models.items()
         },
         settings=app.worker_settings,
         settings_dir=Path(config_dir) / "plugin-settings",
@@ -976,7 +983,7 @@ def _prepare_model_menu(app, menu) -> None:
 
 def _model_selection_label(app, preferred_ref: str | None) -> str | None:
     """Keep an available selection, otherwise prefer the bundled precise model."""
-    for ref in (preferred_ref, str(ModelRef(LOCAL_WHISPER_BACKEND, "precise"))):
+    for ref in (preferred_ref, str(ModelRef(LOCAL_CRISPASR_BACKEND, "precise"))):
         if ref in app.transcription_model_labels:
             return app.transcription_model_labels[ref]
     return next(iter(app.transcription_model_options), None)
@@ -1187,7 +1194,7 @@ class App(ctk.CTk):
                                                        values=list(self.transcription_model_options.keys()),
                                                        dynamic_resizing=False)
         self.option_menu_whisper_model.grid(column=1, row=3, sticky='e', pady=5)
-        last_whisper_model = str(_model_ref(get_config('last_whisper_model', 'precise')))
+        last_whisper_model = str(_model_ref(get_config('last_whisper_model', 'precise'), self.transcription_models))
         selected_label = _model_selection_label(self, last_whisper_model)
         if selected_label is not None:
             self.option_menu_whisper_model.set(selected_label)
@@ -2049,7 +2056,7 @@ class App(ctk.CTk):
             if error:
                 tk.messagebox.showerror(title=WHISPER_LABEL, message=error)
                 return
-            plugin = self.inference_backend.get(LOCAL_WHISPER_BACKEND)
+            plugin = self.inference_backend.get(LOCAL_CRISPASR_BACKEND)
             plugin.register_model(WHISPER_LABEL, str(path))
             _update_transcription_model_catalog(self)
             menu.configure(values=_model_menu_values(self))
@@ -4068,10 +4075,12 @@ class App(ctk.CTk):
         registry = getattr(self, 'inference_backend', None)
         if registry is not None:
             model = job.transcription_model if component == 'whisper' else job.diarization_model
-            expected_backend = {'whisper': LOCAL_WHISPER_BACKEND,
-                                'pyannote': LOCAL_DIARIZATION_BACKEND,
-                                'nemotron': LOCAL_NEMOTRON_BACKEND}.get(component)
-            if model.backend_id != expected_backend:
+            expected_backends = {
+                'whisper': {LOCAL_CRISPASR_BACKEND, LOCAL_FASTER_WHISPER_BACKEND},
+                'pyannote': {LOCAL_DIARIZATION_BACKEND},
+                'nemotron': {LOCAL_NEMOTRON_BACKEND},
+            }.get(component, set())
+            if model.backend_id not in expected_backends:
                 return False
             if registry.get(model.backend_id).settings.device != 'auto':
                 return False
@@ -4462,7 +4471,7 @@ def run_cli_mode(args):
         # Validate and set the whisper model
         if args.model:
             try:
-                model_ref = _model_ref(args.model)
+                model_ref = _model_ref(args.model, app.transcription_models)
                 model = app.inference_backend.get_model(model_ref)
             except ValueError as error:
                 print(f"Error: {error}")
@@ -4473,7 +4482,7 @@ def run_cli_mode(args):
             args.model = str(model_ref)
         else:
             # Use default model
-            default_model = str(ModelRef(LOCAL_WHISPER_BACKEND, 'precise'))
+            default_model = str(ModelRef(LOCAL_CRISPASR_BACKEND, 'precise'))
             if default_model in app.transcription_models:
                 args.model = default_model
             elif app.transcription_models:
@@ -4658,7 +4667,7 @@ def noScribeMain():
         desired_model_name = None
         if getattr(args, 'model', None):
             try:
-                model_ref = str(_model_ref(args.model))
+                model_ref = str(_model_ref(args.model, app.transcription_models))
             except ValueError:
                 model_ref = None
             if model_ref in app.transcription_models:

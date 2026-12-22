@@ -1,6 +1,6 @@
 """Commit a stable prefix and retain audio context for the next ASR call."""
 
-from .asr_runtime import RATE
+from .runtime import RATE
 
 
 def commit_prefix(parts, start_sample, end_sample, final, extended, language):
@@ -8,8 +8,8 @@ def commit_prefix(parts, start_sample, end_sample, final, extended, language):
 
     None as next sample asks the caller to retry a longer window.
     """
-    from .inference import TranscriptionSegment
-    from .plugins.local_nemotron.segmentation import WordSpans, sentence_ends
+    from ...inference import TranscriptionSegment
+    from ..local_nemotron.segmentation import WordSpans, sentence_ends
 
     if final or not parts:
         return parts, end_sample, None

@@ -1,5 +1,5 @@
-from noScribe.asr_boundaries import commit_prefix
-from noScribe.asr_runtime import RATE
+from noScribe.plugins.local_crispasr.boundaries import commit_prefix
+from noScribe.plugins.local_crispasr.runtime import RATE
 
 
 def part(tokens):

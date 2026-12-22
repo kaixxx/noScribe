@@ -63,8 +63,8 @@ def task_details(tasks):
     result = []
     for task in tasks:
         model = task.model if task.model in {
-            "local-whisper/fast", "local-whisper/precise",
-            "local-whisper/Whisper - more languages",
+            "local-crispasr/fast", "local-crispasr/precise",
+            "local-crispasr/Whisper - more languages",
             "local-nemotron/default", "local-pyannote/default",
         } else "custom"
         options = {}
@@ -84,7 +84,7 @@ def task_details(tasks):
 def configured_workers(registry):
     """Record only reproducibility settings from known, locally configured plugins."""
     result = {}
-    for plugin_id in ("local-whisper", "local-pyannote", "local-nemotron"):
+    for plugin_id in ("local-crispasr", "local-faster-whisper", "local-pyannote", "local-nemotron"):
         try:
             settings = registry.get(plugin_id).settings
         except ValueError:

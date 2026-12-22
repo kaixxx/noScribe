@@ -42,7 +42,9 @@ def test_mixed_catalogue(tmp_path, monkeypatch):
     try:
         models = {m.ref.model_id: m for m in registry.list_models("transcription")}
         assert models["Interview DE"].engine == "faster-whisper"
+        assert models["Interview DE"].ref.backend_id == "local-faster-whisper"
         assert models[WHISPER_LABEL].engine == "whisper"
+        assert models[WHISPER_LABEL].ref.backend_id == "local-crispasr"
         assert "multilingual" in models["Interview DE"].capabilities
     finally:
         registry.close()
@@ -63,7 +65,7 @@ def test_incomplete_or_unrelated_models_are_ignored(tmp_path, filename):
     ("auto", "cuda"), ("cpu", "cpu"), ("metal", "cpu"), ("vulkan", "cpu"),
 ])
 def test_compatibility_worker(tmp_path, monkeypatch, requested, expected):
-    from noScribe.faster_whisper_mp_worker import whisper_proc_entrypoint
+    from noScribe.plugins.local_faster_whisper.worker import whisper_proc_entrypoint
 
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("PATH", os.environ["PATH"])
@@ -103,7 +105,7 @@ def test_server_offline_ct2(tmp_path, monkeypatch):
     processor = RegistryWorkflowProcessor(create_server_registry(ServerConfig(
         runtime_dir=tmp_path / "runtime", plugin_settings_dir=tmp_path / "settings",
         whisper_models_dir=folder.parent)))
-    task = JobTask("transcription", "local-whisper/" + folder.name, {"language": "auto"})
+    task = JobTask("transcription", "local-faster-whisper/" + folder.name, {"language": "auto"})
     events = []
     try:
         processor.validate_tasks((task,))

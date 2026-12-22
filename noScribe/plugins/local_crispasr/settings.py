@@ -6,7 +6,7 @@ from ..settings import settings_values, validate_device
 
 
 @dataclass
-class WhisperWorkerSettings:
+class CrispASRWorkerSettings:
     device: str = "auto"
     cpu_threads: int = 4
     vad_threshold: float = 0.5

@@ -5,7 +5,7 @@ import importlib.util
 import os
 from pathlib import Path
 
-from .worker_errors import WorkerState
+from ...worker_errors import WorkerState
 
 
 def whisper_proc_entrypoint(args: dict, q):
@@ -25,7 +25,7 @@ def whisper_proc_entrypoint(args: dict, q):
         from faster_whisper.audio import decode_audio
         from faster_whisper.vad import VadOptions
         import yaml
-        from .transcription import engine
+        from .models import engine
 
         state.update("device_selection")
         device = args.get("device") or "auto"

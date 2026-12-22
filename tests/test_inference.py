@@ -9,13 +9,22 @@ from noScribe.inference import (
     DiarizationRequest,
     DiarizationResult,
     DiarizationSegment,
-    LOCAL_WHISPER_BACKEND,
+    LOCAL_CRISPASR_BACKEND,
     LocalWorkerSettings,
     ModelRef,
     TranscriptionInfo,
     TranscriptionRequest,
     TranscriptionSegment,
 )
+
+
+def _crispasr_backend(whisper_models=None, settings=None):
+    from noScribe.plugins.local_crispasr import LocalCrispASRPlugin
+    from noScribe.plugins.local_crispasr.settings import CrispASRWorkerSettings
+    defaults = settings or LocalWorkerSettings()
+    return LocalCrispASRPlugin(inference.LocalInferenceBackend(settings=settings), whisper_models or {},
+                              settings=CrispASRWorkerSettings(cpu_threads=defaults.cpu_threads,
+                                                            vad_threshold=defaults.vad_threshold))
 
 
 class _FakeQueue:
@@ -81,10 +90,10 @@ class _FakeContext:
 
 
 def test_model_reference_round_trip_and_validation():
-    model = ModelRef.parse("local-whisper:my-model")
+    model = ModelRef.parse("local-crispasr:my-model")
 
-    assert model == ModelRef("local-whisper", "my-model")
-    assert str(model) == "local-whisper:my-model"
+    assert model == ModelRef("local-crispasr", "my-model")
+    assert str(model) == "local-crispasr:my-model"
 
     with pytest.raises(ValueError):
         ModelRef.parse("missing-backend")
@@ -93,13 +102,13 @@ def test_model_reference_round_trip_and_validation():
 def test_transcription_request_contains_only_job_options():
     request = TranscriptionRequest(
         audio_path="recording.opus",
-        model=ModelRef(LOCAL_WHISPER_BACKEND, "precise"),
+        model=ModelRef(LOCAL_CRISPASR_BACKEND, "precise"),
         language="de",
         include_disfluencies=False,
     )
 
     assert request.audio_path == "recording.opus"
-    assert str(request.model) == "local-whisper:precise"
+    assert str(request.model) == "local-crispasr:precise"
     assert request.language == "de"
     assert not request.include_disfluencies
     assert not hasattr(request, "device")
@@ -185,13 +194,13 @@ def test_local_backend_translates_worker_stream(monkeypatch):
     segments = []
     statuses = []
 
-    backend = inference.LocalInferenceBackend(
+    backend = _crispasr_backend(
         whisper_models={"model": "models/model"},
         settings=LocalWorkerSettings(cpu_threads=8, vad_threshold=0.42),
     )
     result = backend.transcribe(
         TranscriptionRequest(
-            "audio.opus", ModelRef(LOCAL_WHISPER_BACKEND, "model")
+            "audio.opus", ModelRef(LOCAL_CRISPASR_BACKEND, "model")
         ),
         on_segment=segments.append,
         on_log=lambda level, message: logs.append((level, message)),
@@ -227,15 +236,15 @@ def test_diarization_evidence_survives_worker_and_transcription_request(monkeypa
                       "extensions": {"example-plugin": {"score": 0.9}}}],
     }])
     monkeypatch.setattr(inference, "start_worker", context.start_worker)
-    backend = inference.LocalInferenceBackend(whisper_models={"model": "model"})
-    result = LocalNemotronPlugin(backend).diarize(DiarizationRequest("audio.wav"))
+    backend = _crispasr_backend(whisper_models={"model": "model"})
+    result = LocalNemotronPlugin(backend._host).diarize(DiarizationRequest("audio.wav"))
     assert result.extensions == evidence
     assert result.segments[0].extensions["example-plugin"]["score"] == 0.9
     assert DiarizationResult.from_mapping(result.to_mapping(seconds=True), seconds=True) == result
 
     context.messages = [{"type": "result", "ok": True}]
     backend.transcribe(TranscriptionRequest(
-        "audio.wav", ModelRef(LOCAL_WHISPER_BACKEND, "model"), diarization=result,
+        "audio.wav", ModelRef(LOCAL_CRISPASR_BACKEND, "model"), diarization=result,
     ), on_segment=lambda segment: None)
     assert context.process.args[0]["diarization"] == result.to_mapping()
 
@@ -252,13 +261,13 @@ def test_plugin_device_settings_reach_each_worker(monkeypatch, tmp_path, mark_ch
     from noScribe.plugins.settings import PluginSettingsStore
 
     store = PluginSettingsStore(tmp_path)
-    store.save("local-whisper", {"device": "cpu", "cpu_threads": 2,
+    store.save("local-crispasr", {"device": "cpu", "cpu_threads": 2,
                                  "mark_chunk_boundaries": mark_chunk_boundaries})
     store.save("local-nemotron", {"device": "cuda"})
     registry = create_builtin_registry({"model": "model"}, LocalWorkerSettings(), tmp_path)
     context = _FakeContext([{"type": "result", "ok": True}])
     monkeypatch.setattr(inference, "start_worker", context.start_worker)
-    registry.transcribe(TranscriptionRequest("audio.wav", ModelRef(LOCAL_WHISPER_BACKEND, "model")),
+    registry.transcribe(TranscriptionRequest("audio.wav", ModelRef(LOCAL_CRISPASR_BACKEND, "model")),
                         on_segment=lambda segment: None)
     assert context.process.args[0]["device"] == "cpu"
     assert context.process.args[0]["cpu_threads"] == 2
@@ -296,15 +305,15 @@ def test_cpu_override_is_scoped_to_one_worker_call(monkeypatch):
     context = _FakeContext([{'type': 'state', 'device': 'cpu', 'stage': 'transcription'},
                             {'type': 'result', 'ok': True}])
     monkeypatch.setattr(inference, "start_worker", context.start_worker)
-    backend = inference.LocalInferenceBackend(whisper_models={'model': 'models/model'})
-    request = TranscriptionRequest('audio.wav', ModelRef(LOCAL_WHISPER_BACKEND, 'model'))
+    backend = _crispasr_backend(whisper_models={'model': 'models/model'})
+    request = TranscriptionRequest('audio.wav', ModelRef(LOCAL_CRISPASR_BACKEND, 'model'))
     backend.transcribe(request, on_segment=lambda _: None, device_override='cpu')
     assert context.process.args[0]['device'] == 'cpu'
-    assert backend.whisper_settings.device == 'auto'
+    assert backend.settings.device == 'auto'
     context.messages = [{'type': 'result', 'ok': True}]
     backend.transcribe(request, on_segment=lambda _: None)
     assert context.process.args[0]['device'] == 'auto'
-    plugin = LocalNemotronPlugin(backend)
+    plugin = LocalNemotronPlugin(backend._host)
     plugin.diarize(DiarizationRequest('audio.wav'), device_override='cpu')
     assert context.process.args[0]['device'] == 'cpu'
     assert plugin.settings.device == 'auto'
@@ -335,10 +344,10 @@ def test_silent_worker_timeout_and_hard_kill(monkeypatch):
     process = StuckProcess()
     result_queue = _FakeQueue([])
     monkeypatch.setattr(inference, "start_worker", lambda *args: (process, result_queue))
-    backend = inference.LocalInferenceBackend(
+    backend = _crispasr_backend(
         {"model": "model"}, LocalWorkerSettings(worker_idle_timeout_seconds=0.01))
     with pytest.raises(inference.WorkerError) as error:
-        backend.transcribe(TranscriptionRequest("audio.wav", ModelRef(LOCAL_WHISPER_BACKEND, "model")),
+        backend.transcribe(TranscriptionRequest("audio.wav", ModelRef(LOCAL_CRISPASR_BACKEND, "model")),
                            on_segment=lambda _: None)
     assert error.value.classification == "worker_timeout"
     process.terminate.assert_called_once()
@@ -356,10 +365,10 @@ def test_real_silent_child_is_reaped():
     import multiprocessing as mp
 
     before = {child.pid for child in mp.active_children()}
-    backend = inference.LocalInferenceBackend(
+    backend = _crispasr_backend(
         settings=LocalWorkerSettings(worker_idle_timeout_seconds=3))
     with pytest.raises(inference.WorkerError) as error:
-        backend.run_diarization_worker(_unresponsive_worker, {"device": "cpu"})
+        backend._host.run_diarization_worker(_unresponsive_worker, {"device": "cpu"})
     assert error.value.classification == "worker_timeout"
     assert {child.pid for child in mp.active_children()} <= before
 
@@ -402,8 +411,8 @@ def test_cuda_window_recovery_keeps_committed_segments(monkeypatch, failure_mode
         return process, queue
 
     monkeypatch.setattr(inference, "start_worker", start_worker)
-    backend = inference.LocalInferenceBackend({"precise": "models/precise/model.gguf"})
-    request = TranscriptionRequest("audio.wav", ModelRef(LOCAL_WHISPER_BACKEND, "precise"))
+    backend = _crispasr_backend({"precise": "models/precise/model.gguf"})
+    request = TranscriptionRequest("audio.wav", ModelRef(LOCAL_CRISPASR_BACKEND, "precise"))
     emitted = []
     if failure_mode == "same":
         with pytest.raises(inference.WorkerError) as error:
@@ -447,14 +456,14 @@ def test_fresh_os_processes_after_native_cleanup_hang(monkeypatch):
     import multiprocessing as mp
     import time
 
-    monkeypatch.setattr("noScribe.crispasr_mp_worker.whisper_proc_entrypoint", _simulated_cuda_worker)
+    monkeypatch.setattr("noScribe.plugins.local_crispasr.worker.whisper_proc_entrypoint", _simulated_cuda_worker)
     before = {child.pid for child in mp.active_children()}
     start = time.monotonic()
-    backend = inference.LocalInferenceBackend(
+    backend = _crispasr_backend(
         {"precise": "models/precise/model.gguf"},
         LocalWorkerSettings(worker_idle_timeout_seconds=20))
     emitted = []
-    request = TranscriptionRequest("audio.wav", ModelRef(LOCAL_WHISPER_BACKEND, "precise"))
+    request = TranscriptionRequest("audio.wav", ModelRef(LOCAL_CRISPASR_BACKEND, "precise"))
     assert backend.transcribe(request, on_segment=emitted.append).duration == 540
     assert [s.start for s in emitted] == [0, 175, 350, 525]
     assert time.monotonic() - start < 60

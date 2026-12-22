@@ -35,7 +35,7 @@ Build with `python -m PyInstaller pyinstaller/noScribe_win.spec` or the correspo
 
 `noScribe/asr_assets.py` pins the Hugging Face revisions and SHA-256 digests. Both Cohere weights (Apache-2.0) and [Silero VAD 6.3](https://huggingface.co/cstr/silero-vad-GGUF) (MIT) live under `models/`. CrispASR ships its MIT license and third-party notices with its wheel. Review the [Whisper license](https://github.com/openai/whisper/blob/main/LICENSE) and individual custom model terms before redistribution.
 
-The desktop asks before downloading Whisper (1.63 GB) on explicit selection. Only a verified file becomes visible under the user configuration directory's `whisper_models` folder. CLI and server never initiate that download. For an offline install, copy the verified file into that folder or the server model directory. Use `--help-models` for the installed IDs. The historical plugin ID `local-whisper`, settings and server IDs such as `local-whisper/precise` remain stable. Local ASR reads disk only. Selecting an existing remote server still uploads audio to that server.
+The desktop asks before downloading Whisper (1.63 GB) on explicit selection. Only a verified file becomes visible under the user configuration directory's `whisper_models` folder. CLI and server never initiate that download. For an offline install, copy the verified file into that folder or the server model directory. Use `--help-models` for the installed IDs. CrispASR uses plugin ID `local-crispasr`; CTranslate2 models use `local-faster-whisper`. Local ASR reads disk only. Selecting an existing remote server still uploads audio to that server.
 
 Put additional GGUF files or Whisper GGML binaries directly in the model directory or one primary model per named subdirectory and restart. Registry discovery checks the installed CrispASR build and model metadata. Keep required companions together. Metadata alone cannot validate all tensor shapes or companion files. Only install trusted weights. A custom model without usable words falls back to native segment times with a log message. Those times may cover a whole 30-second input. In that case fine speaker assignment, pauses and editor anchors lose precision. Missing segment times fail the job.
 
@@ -44,7 +44,7 @@ Put additional GGUF files or Whisper GGML binaries directly in the model directo
 Keep each self-contained CTranslate2 Whisper model in its own folder under
 `whisper_models` (server setting `whisper_models_dir`). The directory name is
 the model ID, e.g. `whisper_models/Interview DE/model.bin` becomes
-`local-whisper:Interview DE` on desktop and `local-whisper/Interview DE` on the server.
+`local-faster-whisper:Interview DE` on desktop and `local-faster-whisper/Interview DE` on the server.
 Restart after copying. Run `python -m noScribe --help-models` to check discovery.
 
 Keep the full export, including `config.json`, `tokenizer.json`, `vocabulary.json`
@@ -56,12 +56,14 @@ official Whisper label are reserved. Give any old copies distinct names.
 
 The application includes faster-whisper 1.2.1, CTranslate2 and the VAD runtime,
 without additional Whisper weights. Keep PyAV below 19 for this decoder.
-The parent dispatches local directories to `faster_whisper_mp_worker` and files
-to `crispasr_mp_worker`. Both use the same job, cancellation and event protocol.
+Discovery assigns CTranslate2 directories to `plugins/local_faster_whisper` and
+CrispASR model files to `plugins/local_crispasr`. Each plugin owns its settings,
+worker and inference policy. Both use the same job, cancellation and event protocol.
 The compatibility worker keeps beam size 5, Whisper hotwords, Silero VAD,
 word probabilities and automatic compute type. Device `auto` checks CUDA
-through CTranslate2. Metal and Vulkan settings use CPU for these models and
-log the choice. GPU support depends on the CTranslate2 build and installed runtime.
+through CTranslate2. Configure `auto`, `cpu` or `cuda` in
+`plugin-settings/local-faster-whisper.yml`. GPU support depends on the
+CTranslate2 build and installed runtime.
 
 To test a German-capable local model, set `NOSCRIBE_TEST_CT2` to its absolute
 folder path and run `python -m pytest tests/test_faster_whisper_compat.py -q`.
@@ -81,7 +83,7 @@ CUDA recovery resumes at the last committed audio position. This is a bounded
 context strategy and still depends on the accuracy of the model's word times.
 
 For inspecting these transitions, set `mark_chunk_boundaries: true` in
-`plugin-settings/local-whisper.yml` and restart the desktop or server.
+`plugin-settings/local-crispasr.yml` and restart the desktop or server.
 This adds `|` after each committed CrispASR window, including the final window,
 in both segment text and its last word. The default is `false`.
 
@@ -128,7 +130,7 @@ are preserved. A second failure at the same position is reported through the
 existing GPU error policy. Other failures retain the existing timeout and
 error handling. This recovery requires validation on the affected CUDA host.
 
-* `LocalInferenceBackend` uses the same model-based dispatch on desktop and server. One model instance serves the job. Cancellation terminates the child. Queue states, progress, segment dictionaries and structured failures use the existing protocol. The worker reports available RAM and queries GGML devices and free GPU memory. `device: auto` permits one CPU retry through the existing job logic. Use `cpu` for a hard opt-out, or `cuda`, `vulkan` or `metal` for a specific build in `plugin-settings/local-whisper.yml`. Free VRAM is an estimate, especially on integrated graphics.
+* The plugins own model selection, options and decoding policy on desktop and server. `LocalInferenceBackend` provides model-independent process startup, event delivery, timeouts and cleanup. CrispASR's CUDA window recovery lives in its plugin. One model instance normally serves the job. Cancellation terminates the child. Queue states, progress, segment dictionaries and structured failures use the existing protocol. The worker reports available RAM and queries GGML devices and free GPU memory. `device: auto` permits one CPU retry through the existing job logic. Use `cpu` for a hard opt-out, or `cuda`, `vulkan` or `metal` for a specific build in `plugin-settings/local-crispasr.yml`. Free VRAM is an estimate, especially on integrated graphics.
 * [Cohere](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) accept Auto or ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi and zh. Auto supplies no reliable detected language code through this API. Disfluencies selects verbatim or clean. Only Whisper uses the YAML prompts, via the Whisper-specific CrispASR binding. Multilingual Whisper re-detects language per window.
 * The Session API runs Cohere's own quiet-point splitting (up to 35 seconds) and CTC/word-boundary alignment. The outer read normally uses up to 180 seconds and may extend to 240 seconds when no suitable sentence boundary is found. Audio after the committed sentence is re-read in the next window. Recognition can still change around cuts. Progress follows the committed audio position. Local WAV pause analysis uses ten-minute reads. Remote compressed pause audio is still decoded as one buffer.
 * Silero adjusts pauses separately. Avoid pre-filtering Cohere until an annotated comparison demonstrates a benefit for quiet speech. Whisper retains native VAD. Word times in seconds are shifted by the read offset exactly once. The existing writer adds the actual media offset of a converted clip. SentenceX uses lossless word spans. Confidence stays null because the binding can substitute 1.0 for missing probabilities.

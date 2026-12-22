@@ -15,7 +15,7 @@ binaries = []
 # PyInstaller's static analysis cannot follow -- declare it explicitly.
 hiddenimports = ['PIL._tkinter_finder', 'noScribe.main']
 
-datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_whisper/backend.json'])
+datas += collect_data_files('noScribe.plugins', includes=['local_nemotron/backend.json', 'local_crispasr/backend.json', 'local_faster_whisper/backend.json'])
 
 
 

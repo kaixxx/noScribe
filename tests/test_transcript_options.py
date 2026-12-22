@@ -12,14 +12,14 @@ def test_model_name_matches_the_model_selector_label():
 
 
 def test_model_name_falls_back_to_backend_model_id():
-    model = ModelRef("local-whisper", "custom-model")
+    model = ModelRef("local-crispasr", "custom-model")
 
     assert main.transcription_model_name({}, model) == "custom-model"
 
 
 def test_transcription_model_catalog_initializes_all_ui_mappings():
     model = ModelDescriptor(
-        ref=ModelRef("local-whisper", "precise"),
+        ref=ModelRef("local-crispasr", "precise"),
         display_name="precise",
         engine="test",
         capabilities=frozenset({"transcription"}),
@@ -40,9 +40,9 @@ def test_transcription_model_catalog_initializes_all_ui_mappings():
     app = App()
     main._update_transcription_model_catalog(app)
 
-    assert app.transcription_models == {"local-whisper:precise": model}
+    assert app.transcription_models == {"local-crispasr:precise": model}
     assert app.transcription_model_options == {"precise": model}
-    assert app.transcription_model_labels == {"local-whisper:precise": "precise"}
+    assert app.transcription_model_labels == {"local-crispasr:precise": "precise"}
 
 
 def test_transcript_options_include_the_selected_model(monkeypatch):

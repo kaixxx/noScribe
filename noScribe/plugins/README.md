@@ -15,9 +15,22 @@ plugins/
 ├── manifest.py
 ├── protocol.py
 ├── registry.py
-├── local_whisper/
+├── local_asr.py
+├── local_crispasr/
 │   ├── __init__.py
 │   ├── plugin.py
+│   ├── settings.py
+│   ├── models.py
+│   ├── worker.py
+│   ├── runtime.py
+│   ├── boundaries.py
+│   └── backend.json
+├── local_faster_whisper/
+│   ├── __init__.py
+│   ├── plugin.py
+│   ├── settings.py
+│   ├── models.py
+│   ├── worker.py
 │   └── backend.json
 ├── local_nemotron/
 │   ├── backend.json
@@ -35,7 +48,7 @@ plugins/
 ```
 
 Python package names use underscores. Public backend IDs use hyphens. For
-example, package `local_whisper` declares backend ID `local-whisper`.
+example, package `local_crispasr` declares backend ID `local-crispasr`.
 
 Future downloaded plugins will live outside the source tree in the user's
 noScribe configuration directory. Their manifests use the same format, but
@@ -52,13 +65,13 @@ separate from writable settings so updates need not overwrite user choices.
 
 `PluginSettingsStore` supplies `path_for()`, `load()` and atomic `save()` without
 knowing any plugin-specific fields. Each plugin defines and validates its own
-settings class (see `local_whisper/settings.py` and `local_nemotron/settings.py`).
+settings class (see `local_crispasr/settings.py` and `local_nemotron/settings.py`).
 An independently installed plugin can use the same store with its own manifest
 ID; adding settings does not require adding fields to the central app config.
 IDs used as settings filenames must start with an ASCII letter or digit and
 contain only ASCII letters, digits, dots, underscores or hyphens.
 
-For example, `local-whisper.yml`:
+For example, `local-crispasr.yml`:
 
 ```yaml
 device: cpu
@@ -78,7 +91,18 @@ And `local-nemotron.yml`:
 device: cuda
 ```
 
-CrispASR accepts `auto`, `cpu`, `cuda`, `metal` and `vulkan`. Custom faster-whisper models use CPU or CUDA. Metal and Vulkan settings select CPU with a log message. Nemotron accepts `auto`, `cpu`, `cuda` and `mps`.
+For custom CTranslate2 models, configure `local-faster-whisper.yml` separately:
+
+```yaml
+device: auto
+cpu_threads: 4
+vad_threshold: 0.5
+```
+
+CrispASR accepts `auto`, `cpu`, `cuda`, `metal` and `vulkan`.
+faster-whisper accepts `auto`, `cpu` and `cuda`; CrispASR-only options such as
+`mark_chunk_boundaries` are not accepted by its settings schema.
+Nemotron accepts `auto`, `cpu`, `cuda` and `mps`.
 `auto` retains automatic device selection and permits one CPU retry for a
 classified GPU failure or a native worker crash after a GPU was selected.
 Desktop and server retries apply only to the current task, without prompts or
@@ -94,6 +118,15 @@ Missing files do not need to be created. Settings are loaded on startup;
 restart after editing. Invalid files
 or unsupported settings fail explicitly. Settings are not included in model
 catalogues or sent with remote jobs.
+
+The two ASR plugins replace the development-only `local-whisper` plugin.
+Its old IDs and `local-whisper.yml` settings are not migrated or aliased.
+Desktop and server must be updated together. Model files remain in their
+existing directories and are assigned by format. `local_asr.py` shares small
+adapter helpers; `inference.py` and `worker_channel.py` share process control.
+CrispASR model configuration, chunking, alignment and CUDA session recovery
+belong exclusively to `local_crispasr`; CTranslate2 decoding belongs exclusively
+to `local_faster_whisper`.
 
 This supplies settings storage and initialization for plugins, not an installer
 or automatic loading of arbitrary downloaded code. External worker discovery,
@@ -189,7 +222,7 @@ hide local backend names unless two local models have the same display name;
 remote models always include the remote profile name in parentheses.
 
 Backend plugins are addressed by the backend part of a qualified model
-reference such as `local-whisper:precise`. Every plugin has a versioned
+reference such as `local-crispasr:precise`. Every plugin has a versioned
 `backend.json` manifest and advertises its models at runtime.
 The optional manifest-level `engine` describes single-engine plugins; a remote
 or external plugin may instead advertise models from several engines.
@@ -219,7 +252,7 @@ The response identifies the protocol and advertises model capabilities:
   "features": ["queued_workflows", "opus_upload"],
   "data": [
     {
-      "id": "local-whisper/precise",
+      "id": "local-crispasr/precise",
       "name": "precise",
       "engine": "cohere_v2",
       "capabilities": ["transcription"]

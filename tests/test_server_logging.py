@@ -79,7 +79,7 @@ def test_native_job_logs_lifecycle_and_diagnostics_without_sensitive_content(log
     response = client.post("/noscribe/jobs", headers={
         "X-noScribe-User": "researcher-7", "Authorization": "Bearer secret-api-key",
     }, json={
-        "tasks": [{"type": "transcription", "model": "local-whisper/precise",
+        "tasks": [{"type": "transcription", "model": "local-crispasr/precise",
                    "options": {"language": "de", "include_disfluencies": True}}],
         "audio": {"filename": "private-audio.flac", "size": 4},
     })
@@ -246,6 +246,6 @@ def test_worker_configuration_omits_paths_and_arbitrary_settings():
                                model_path="sensitive-filename", token="secret-token")
     registry = SimpleNamespace(get=lambda plugin_id: SimpleNamespace(settings=settings))
     result = audit.configured_workers(registry)
-    assert result["local-whisper"] == {"device": "cpu", "cpu_threads": 8, "vad_threshold": 0.5}
+    assert result["local-crispasr"] == {"device": "cpu", "cpu_threads": 8, "vad_threshold": 0.5}
     assert "sensitive" not in json.dumps(result)
     assert "secret-token" not in json.dumps(result)
