@@ -15,12 +15,10 @@ def gpu_error():
 @pytest.mark.parametrize('app_class', [m.App, m.HeadlessApp])
 @pytest.mark.parametrize('saved_value', [None, False, True])
 def test_fallback_and_ui_save_preserve_manual_overrides(monkeypatch, component, app_class, saved_value):
-    key = f'force_{component}_cpu'
-    config = {} if saved_value is None else {key: saved_value}
+    config = {'locale': 'de'}
     original = config.copy()
     monkeypatch.setattr(m, 'config', config)
-    monkeypatch.setattr(m, 'force_whisper_cpu', component == 'whisper' and saved_value is True)
-    monkeypatch.setattr(m, 'force_pyannote_cpu', component == 'pyannote' and saved_value is True)
+    settings = SimpleNamespace(device='cpu' if saved_value is True else 'auto')
     def unexpected_prompt(**kwargs):
         pytest.fail('CPU fallback must not prompt, including in headless mode')
     monkeypatch.setattr(m.tk.messagebox, 'askyesno', unexpected_prompt)
@@ -28,11 +26,14 @@ def test_fallback_and_ui_save_preserve_manual_overrides(monkeypatch, component, 
     monkeypatch.setattr(m, 'save_config', lambda: saved_configs.append(config.copy()))
 
     job = m.TranscriptionJob()
-    app = SimpleNamespace(cancel=False, logn=lambda *args, **kwargs: None)
+    if component == 'pyannote':
+        job.diarization_model = m.ModelRef('local-pyannote', 'default')
+    registry = SimpleNamespace(get=lambda _: SimpleNamespace(settings=settings))
+    app = SimpleNamespace(cancel=False, logn=lambda *args, **kwargs: None, inference_backend=registry)
     fallback_key = f'{component}_cpu_fallback'
     original_error = gpu_error()
     assert app_class._handle_cuda_fallback(app, component, original_error, job) is (saved_value is not True)
-    assert getattr(m, key) is (saved_value is True)
+    assert settings.device == ('cpu' if saved_value is True else 'auto')
     assert getattr(job, fallback_key) is (saved_value is not True)
     other_component = 'whisper' if component == 'pyannote' else 'pyannote'
     assert getattr(job, f'{other_component}_cpu_fallback') is False
@@ -50,6 +51,7 @@ def test_fallback_and_ui_save_preserve_manual_overrides(monkeypatch, component, 
     else:
         assert app_class._handle_cuda_fallback(app, component, cpu_error, job) is False
     next_job = m.TranscriptionJob()
+    next_job.diarization_model = job.diarization_model
     assert getattr(next_job, fallback_key) is False
     assert app_class._handle_cuda_fallback(app, component, gpu_error(), next_job) is (saved_value is not True)
     # Repeating the same job must also try the GPU again.
@@ -66,7 +68,8 @@ def test_fallback_and_ui_save_preserve_manual_overrides(monkeypatch, component, 
     app.transcription_model_options = {}
     m.App.save_ui_state(app)
     assert len(saved_configs) == 1
-    assert {k: v for k, v in saved_configs[0].items() if k.startswith('force_')} == original
+    assert not any(key.startswith('force_') for key in saved_configs[0])
+    assert settings.device == ('cpu' if saved_value is True else 'auto')
 
 
 @pytest.mark.parametrize('component', ['whisper', 'pyannote'])
@@ -77,20 +80,14 @@ def test_fallback_and_ui_save_preserve_manual_overrides(monkeypatch, component, 
     WorkerError.unexpected_exit(-11, {'device': None, 'stage': 'imports'}),
 ])
 def test_unrelated_or_cpu_errors_do_not_trigger_fallback(monkeypatch, component, error):
-    monkeypatch.setattr(m, 'force_whisper_cpu', False)
-    monkeypatch.setattr(m, 'force_pyannote_cpu', False)
     job = m.TranscriptionJob()
     assert m.App._handle_cuda_fallback(None, component, error, job) is False
     assert job.whisper_cpu_fallback is False
     assert job.pyannote_cpu_fallback is False
-    assert m.force_whisper_cpu is False
-    assert m.force_pyannote_cpu is False
 
 
 @pytest.mark.parametrize('component', ['whisper', 'pyannote'])
 def test_cancellation_during_cpu_retry_keeps_cancellation(monkeypatch, component):
-    monkeypatch.setattr(m, 'force_whisper_cpu', False)
-    monkeypatch.setattr(m, 'force_pyannote_cpu', False)
     app = SimpleNamespace(cancel=False, logn=lambda *args, **kwargs: None)
     job = m.TranscriptionJob()
     assert m.App._handle_cuda_fallback(app, component, gpu_error(), job)
@@ -103,8 +100,6 @@ def test_cancellation_during_cpu_retry_keeps_cancellation(monkeypatch, component
 @pytest.mark.parametrize('component', ['whisper', 'pyannote'])
 @pytest.mark.parametrize('device', ['cuda', 'cpu', 'mps', 'auto', None])
 def test_crash_retries_only_after_cuda_was_selected(monkeypatch, component, device):
-    monkeypatch.setattr(m, 'force_whisper_cpu', False)
-    monkeypatch.setattr(m, 'force_pyannote_cpu', False)
     translations = []
     logs = []
 
@@ -123,7 +118,9 @@ def test_crash_retries_only_after_cuda_was_selected(monkeypatch, component, devi
         details = next(kwargs for key, kwargs in translations if key == 'gpu_worker_crash_retry')
         assert details['exitcode'] == -11
         assert details['stage'] == 'transcription'
-        assert details['option'] == f'force_{component}_cpu'
+        backend = 'local-crispasr' if component == 'whisper' else 'local-pyannote'
+        assert details['option'] == 'device: cpu'
+        assert details['settings_file'] == f'plugin-settings/{backend}.yml'
         cpu_crash = WorkerError.unexpected_exit(-11, {'device': 'cpu', 'stage': 'transcription'})
         with pytest.raises(WorkerRetryError) as failure:
             m.App._handle_cuda_fallback(app, component, cpu_crash, job)

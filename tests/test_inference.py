@@ -5,6 +5,7 @@ import pytest
 
 import noScribe.inference as inference
 from noScribe.plugins.local_nemotron import LocalNemotronPlugin
+from noScribe.plugins.local_crispasr.settings import CrispASRWorkerSettings
 from noScribe.inference import (
     DiarizationRequest,
     DiarizationResult,
@@ -18,13 +19,11 @@ from noScribe.inference import (
 )
 
 
-def _crispasr_backend(whisper_models=None, settings=None):
+def _crispasr_backend(whisper_models=None, settings=None, plugin_settings=None):
     from noScribe.plugins.local_crispasr import LocalCrispASRPlugin
     from noScribe.plugins.local_crispasr.settings import CrispASRWorkerSettings
-    defaults = settings or LocalWorkerSettings()
     return LocalCrispASRPlugin(inference.LocalInferenceBackend(settings=settings), whisper_models or {},
-                              settings=CrispASRWorkerSettings(cpu_threads=defaults.cpu_threads,
-                                                            vad_threshold=defaults.vad_threshold))
+                              settings=plugin_settings or CrispASRWorkerSettings())
 
 
 class _FakeQueue:
@@ -196,7 +195,7 @@ def test_local_backend_translates_worker_stream(monkeypatch):
 
     backend = _crispasr_backend(
         whisper_models={"model": "models/model"},
-        settings=LocalWorkerSettings(cpu_threads=8, vad_threshold=0.42),
+        plugin_settings=CrispASRWorkerSettings(cpu_threads=8, vad_threshold=0.42),
     )
     result = backend.transcribe(
         TranscriptionRequest(

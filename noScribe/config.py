@@ -68,7 +68,7 @@ def _broken_config_result(path: Path, reason: str) -> ConfigLoadResult:
     return ConfigLoadResult(config={}, error=message, backup_path=backup_path)
 
 
-def load_config(config_file: str | Path) -> ConfigLoadResult:
+def load_config(config_file: str | Path, *, migrate_plugins: bool = False) -> ConfigLoadResult:
     """Load config.yml, backing up unreadable or non-mapping files on error."""
     path = Path(config_file)
     try:
@@ -82,6 +82,9 @@ def load_config(config_file: str | Path) -> ConfigLoadResult:
             content = raw.decode(locale.getencoding())
         loaded = yaml.safe_load(content)
     except FileNotFoundError:
+        if migrate_plugins:
+            from .config_migration import migrate_desktop_settings
+            return ConfigLoadResult(config=migrate_desktop_settings(path, {}, None))
         return ConfigLoadResult(config={})
     except yaml.YAMLError as error:
         return _broken_config_result(path, _format_yaml_error(error))
@@ -89,13 +92,16 @@ def load_config(config_file: str | Path) -> ConfigLoadResult:
         return _broken_config_result(path, str(error))
 
     if loaded is None:
-        return ConfigLoadResult(config={})
+        loaded = {}
     if not isinstance(loaded, dict):
         return _broken_config_result(
             path,
             f"expected a YAML mapping, got {type(loaded).__name__}",
         )
     migrate_model_selection(loaded)
+    if migrate_plugins:
+        from .config_migration import migrate_desktop_settings
+        loaded = migrate_desktop_settings(path, loaded, raw)
     return ConfigLoadResult(config=loaded)
 
 

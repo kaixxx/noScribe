@@ -46,7 +46,6 @@ import AdvancedHTMLParser
 import appdirs
 import customtkinter as ctk
 import i18n
-import yaml
 from customtkinter.windows.widgets.scaling import CTkScalingBaseClass
 from .asr_assets import COHERE_LANGUAGES, WHISPER, WHISPER_LABEL, WHISPER_MODEL_ID
 from .plugins.local_crispasr.worker import pause_boundaries
@@ -77,7 +76,6 @@ from .plugins.factory import (
     sync_remote_profiles,
 )
 from .plugins.local_nemotron.segmentation import NemotronSegmentation
-from .plugins.local_nemotron.settings import NemotronWorkerSettings
 from .plugins.manifest import ExecutionType
 from .plugins.remote_http import NOSCRIBE_HTTP_DRIVER, RemoteHttpPlugin
 from .plugins.remote_profiles import (
@@ -93,7 +91,6 @@ from .ui_tasks import LogAppend, UiTaskQueue
 from .worker_errors import WorkerError, WorkerRetryError
 
 if platform.system() == "Darwin": # = MAC
-    from subprocess import check_output
     if platform.machine() == "x86_64":
         # prevent OMP: Error #15: Initializing libomp.dylib, but found
         # libiomp5.dylib already initialized.
@@ -214,7 +211,7 @@ if not os.path.exists(config_dir):
 
 config_file = os.path.join(config_dir, 'config.yml')
 
-config_result = load_config(config_file)
+config_result = load_config(config_file, migrate_plugins=True)
 config = config_result.config
 config_error = config_result.error
 _config_can_save = not (config_error is not None and config_result.backup_path is None)
@@ -237,11 +234,6 @@ def get_config_flag(key: str, default: bool) -> bool:
     if value in ('false', 'no', 'off', '0'):
         return False
     return default
-
-# Runtime CPU fallback must not overwrite these saved preferences.
-force_pyannote_cpu = get_config_flag('force_pyannote_cpu', False)
-force_nemotron_cpu = get_config_flag('force_nemotron_cpu', False)
-force_whisper_cpu = get_config_flag('force_whisper_cpu', False)
 
 PAUSE_OPTIONS = ['none', '1sec+', '2sec+', '3sec+']
 
@@ -306,8 +298,8 @@ OUTPUT_FILETYPES = {
 def save_config():
     if not _config_can_save:
         return
-    with open(config_file, 'w', encoding='utf-8') as file:
-        yaml.safe_dump(config, file, allow_unicode=True)
+    from .plugins.settings import write_yaml
+    write_yaml(Path(config_file), config)
 
 save_config()
 
@@ -323,22 +315,6 @@ def _show_startup_error(message: str) -> None:
     finally:
         if root is not None:
             root.destroy()
-
-# determine optimal number of threads for local ASR (depending on cpu cores)
-if platform.system() == 'Windows':
-    number_threads = get_config('threads', cpufeature.CPUFeature["num_physical_cores"])
-elif platform.system() == "Linux":
-    number_threads = get_config('threads', os.cpu_count() if os.cpu_count() is not None else 4)
-elif platform.system() == "Darwin": # = MAC
-    if platform.machine() == "arm64":
-        cpu_count = int(check_output(["sysctl", "-n", "hw.perflevel0.logicalcpu_max"]))
-    elif platform.machine() == "x86_64":
-        cpu_count = int(check_output(["sysctl", "-n", "hw.logicalcpu_max"]))
-    else:
-        raise Exception("Unsupported mac")
-    number_threads = get_config('threads', int(cpu_count * 0.75))
-else:
-    raise Exception('Platform not supported yet.')
 
 # timestamp regex
 timestamp_re = re.compile(r'\[\d\d:\d\d:\d\d.\d\d\d --> \d\d:\d\d:\d\d.\d\d\d\]')
@@ -906,11 +882,6 @@ def _init_app_state(app):
     tmp = transcription.WhisperModelManager(app.user_models_dir)
     app.local_asr_models = tmp.get_installed_models()
     try:
-        vad_threshold = float(get_config('voice_activity_detection_threshold', '0.5'))
-    except (TypeError, ValueError):
-        vad_threshold = 0.5
-        config['voice_activity_detection_threshold'] = '0.5'
-    try:
         worker_idle_timeout = float(get_config('worker_idle_timeout_seconds', '900'))
         if not 0 < worker_idle_timeout < float('inf'):
             raise ValueError("Invalid worker idle timeout")
@@ -918,9 +889,6 @@ def _init_app_state(app):
         worker_idle_timeout = 900
         config['worker_idle_timeout_seconds'] = '900'
     app.worker_settings = LocalWorkerSettings(
-        cpu_threads=int(number_threads),
-        force_whisper_cpu=force_whisper_cpu,
-        vad_threshold=vad_threshold,
         worker_idle_timeout_seconds=worker_idle_timeout,
     )
     app.inference_backend = create_builtin_registry(
@@ -930,7 +898,6 @@ def _init_app_state(app):
         },
         settings=app.worker_settings,
         settings_dir=Path(config_dir) / "plugin-settings",
-        nemotron_defaults=NemotronWorkerSettings(device='cpu' if force_nemotron_cpu else 'auto'),
     )
     app.remote_backend_registration_errors = register_remote_profiles(
         app.inference_backend,
@@ -3681,7 +3648,7 @@ class App(ctk.CTk):
 
                     # Derive pause boundaries from the primary audio, including
                     # the upload file when the entire job runs remotely.
-                    vad_threshold = self.worker_settings.vad_threshold
+                    vad_threshold = self.inference_backend.get(LOCAL_CRISPASR_BACKEND).settings.vad_threshold
                     sampling_rate = 16000
                     duration, speech_chunks = pause_boundaries(
                         primary_audio_file, vad_threshold, lambda: self.cancel)
@@ -4086,28 +4053,34 @@ class App(ctk.CTk):
                 return False
 
         if component == 'nemotron':
-            if (registry is None and force_nemotron_cpu) or job.nemotron_cpu_fallback:
+            if job.nemotron_cpu_fallback:
                 return False
             job.nemotron_cpu_fallback = True
         elif component == 'pyannote':
-            if (registry is None and force_pyannote_cpu) or job.pyannote_cpu_fallback:
+            if job.pyannote_cpu_fallback:
                 return False
             job.pyannote_cpu_fallback = True
         elif component == 'whisper':
-            if (registry is None and force_whisper_cpu) or job.whisper_cpu_fallback:
+            if job.whisper_cpu_fallback:
                 return False
             job.whisper_cpu_fallback = True
         else:
             return False
 
         job.gpu_errors[component] = error
+        backend_id = (model.backend_id if registry is not None else {
+            'whisper': LOCAL_CRISPASR_BACKEND,
+            'pyannote': LOCAL_DIARIZATION_BACKEND,
+            'nemotron': LOCAL_NEMOTRON_BACKEND,
+        }[component])
+        settings_file = f'plugin-settings/{backend_id}.yml'
         if error.classification == 'worker_crash':
             message = t('gpu_worker_crash_retry',
                         component={'pyannote': 'PyAnnote', 'nemotron': 'Nemotron', 'whisper': 'ASR'}[component],
                         exitcode=error.exitcode, stage=error.stage,
-                        option=f'force_{component}_cpu')
+                        option='device: cpu', settings_file=settings_file)
         else:
-            message = t(f'{component}_cuda_retry')
+            message = t(f'{component}_cuda_retry', settings_file=settings_file)
         self.logn(message, 'highlight')
         return True
 
@@ -4349,8 +4322,6 @@ class App(ctk.CTk):
 
     def on_closing(self):
         # (see: https://stackoverflow.com/questions/111155/how-do-i-handle-the-window-close-event-in-tkinter)
-        global force_pyannote_cpu
-        global force_whisper_cpu
         #if messagebox.askokcancel("Quit", "Do you want to quit?"):
 
         # Stop all running jobs:

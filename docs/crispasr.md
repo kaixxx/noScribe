@@ -37,7 +37,9 @@ These are display names. Model IDs (`fast`, `precise`, `Whisper - more languages
 file locations and server references remain unchanged. Loading desktop config
 normalizes old built-in selections to their `local-crispasr:<model>` references,
 including known `local-whisper` selections. The former `last_whisper_model`
-key becomes `last_transcription_model`; normal config saving persists the result.
+key becomes `last_transcription_model`. Desktop startup persists migrated
+settings after backing up the original config; see the
+[desktop settings migration](../noScribe/plugins/README.md#migrating-desktop-settings-from-version-08).
 Custom and remote selections are preserved.
 
 `noScribe/asr_assets.py` pins the Hugging Face revisions and SHA-256 digests. Both Cohere weights (Apache-2.0) and [Silero VAD 6.3](https://huggingface.co/cstr/silero-vad-GGUF) (MIT) live under `models/`. CrispASR ships its MIT license and third-party notices with its wheel. Review the [Whisper license](https://github.com/openai/whisper/blob/main/LICENSE) and individual custom model terms before redistribution.

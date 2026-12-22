@@ -4,37 +4,31 @@ from noScribe.inference import LocalWorkerSettings
 from noScribe.plugins.factory import create_builtin_registry
 from noScribe.plugins.settings import PluginSettingsStore
 from noScribe.plugins.local_crispasr.settings import CrispASRWorkerSettings
-from noScribe.plugins.local_nemotron.settings import NemotronWorkerSettings
 from noScribe.plugins.local_pyannote.settings import PyannoteWorkerSettings
 from noScribe.server.config import load_server_config
 from noScribe.server.processor import create_server_registry
 
 
-def test_plugin_files_override_legacy_defaults_independently(tmp_path):
+def test_plugin_files_override_plugin_defaults_independently(tmp_path):
     store = PluginSettingsStore(tmp_path)
     store.save("local-crispasr", {"device": "cpu", "cpu_threads": 2})
     store.save("local-nemotron", {"device": "cuda"})
-    legacy = LocalWorkerSettings(cpu_threads=8, vad_threshold=0.4)
-    registry = create_builtin_registry(
-        {}, legacy, settings_dir=tmp_path, nemotron_defaults=NemotronWorkerSettings(device="cpu"),
-    )
+    registry = create_builtin_registry({}, settings_dir=tmp_path)
 
     whisper = registry.get("local-crispasr")
     nemotron = registry.get("local-nemotron")
     assert whisper.settings.device == "cpu"
     assert whisper.settings.cpu_threads == 2
-    assert whisper.settings.vad_threshold == 0.4
+    assert whisper.settings.vad_threshold == 0.5
     assert nemotron.settings.device == "cuda"
     assert whisper.settings_path == tmp_path / "local-crispasr.yml"
     assert nemotron.settings_path == tmp_path / "local-nemotron.yml"
-    # The preliminary desktop VAD still reads the legacy settings object.
-    assert legacy.cpu_threads == 2
 
 
-def test_missing_files_use_legacy_defaults_without_creating_files(tmp_path):
+def test_missing_files_use_plugin_defaults_without_creating_files(tmp_path):
     directory = tmp_path / "settings"
-    registry = create_builtin_registry({}, LocalWorkerSettings(force_whisper_cpu=True), directory)
-    assert registry.get("local-crispasr").settings.device == "cpu"
+    registry = create_builtin_registry({}, LocalWorkerSettings(), directory)
+    assert registry.get("local-crispasr").settings.device == "auto"
     assert registry.get("local-nemotron").settings.device == "auto"
     assert not directory.exists()
     assert registry.get("local-crispasr").settings.mark_chunk_boundaries is False

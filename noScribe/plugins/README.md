@@ -111,13 +111,54 @@ Explicit devices are passed through without automatic fallback; an unavailable
 explicit device produces a worker error.
 
 On the server, absent files or fields use the plugin's own defaults; central
-server configuration contains no worker options. On the desktop, absent fields
-continue to inherit existing desktop worker settings during the transition;
-plugin files take precedence over desktop CPU, thread and VAD settings.
-Missing files do not need to be created. Settings are loaded on startup;
+server configuration contains no worker options. Desktop migration transfers
+released central worker settings into the plugin files once, as described below.
+Afterward, worker settings come exclusively from their plugin files and defaults.
+Settings are loaded on startup;
 restart after editing. Invalid files
 or unsupported settings fail explicitly. Settings are not included in model
 catalogues or sent with remote jobs.
+
+### Migrating desktop settings from version 0.8
+
+Before normal startup saves any settings, the desktop backs up the exact original
+bytes of `config.yml` to `config.yml.pre-plugin-migration.bak`. An existing
+different backup is retained and a numbered backup is created instead. It then
+creates or completes these files under the user's `plugin-settings/` directory:
+
+| Central setting | Destination |
+|---|---|
+| `threads` | `cpu_threads` in both ASR plugins |
+| `voice_activity_detection_threshold` | `vad_threshold` in both ASR plugins |
+| `force_whisper_cpu` | `device: cpu` or `auto` in both ASR plugins |
+| `force_pyannote_cpu` (also accepts `pyannote_force_cpu`) | `device` in Pyannote and Nemotron |
+| `force_nemotron_cpu`, if explicitly set | Nemotron's `device`, taking precedence over the inherited Pyannote choice |
+
+Existing plugin fields take precedence; remaining fields use migrated values or
+the plugin's defaults. Values are validated before any file is changed. The
+three obsolete settings `whisper_compute_type`, `whisper_beam_size` and
+`whisper_temperature` are discarded. The moved worker keys are also removed
+from the central config. General settings, including language, transcript
+formatting and `worker_idle_timeout_seconds`, stay central. Separate Silero
+pause detection reads `local-crispasr.yml`'s `vad_threshold`.
+
+Plugin files and the central config are replaced atomically. The central
+`settings_schema_version: 1` marker is committed only after all plugin files
+have been written. If a write fails, startup stops and the central file remains
+unchanged. A subsequent startup resumes migration, retaining already written
+plugin values and reusing a matching backup. A new installation gets plugin
+defaults without an original-file backup. No models or plugins are installed.
+
+If an older noScribe version later reintroduces central worker defaults, the
+desktop removes these obsolete keys on every load. Once migration is marked
+complete, these values are never imported again: plugin files and the original
+backup remain untouched, and missing plugin files use plugin defaults. General
+settings changed by the older version are retained. Cleanup is atomic and does
+not create additional migration backups. Configurations with a future schema
+version are left untouched by this cleanup.
+
+The server does not run this desktop migration. Its settings remain exclusively
+administrator-managed.
 
 The two ASR plugins replace the development-only `local-whisper` plugin.
 Its old IDs are not aliased and `local-whisper.yml` settings are not migrated.

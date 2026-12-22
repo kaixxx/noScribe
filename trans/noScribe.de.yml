@@ -124,13 +124,13 @@ de:
   loading_whisper: 'ASR laden'
   pyannote_cuda_retry: |-
     PyAnnote CUDA-Fehler erkannt. Erneuter Versuch auf der CPU. Dieser erneute Versuch gilt nur für den aktuellen Auftrag.
-    Um dauerhaft die CPU zu verwenden und diesen CUDA-Fehler zu vermeiden, setzen Sie force_pyannote_cpu: true in config.yml.
+    Um dauerhaft die CPU zu verwenden und diesen CUDA-Fehler zu vermeiden, setzen Sie device: cpu in %{settings_file}.
   whisper_cuda_retry: |-
     ASR GPU-Fehler erkannt. Erneuter Versuch auf der CPU. Dieser erneute Versuch gilt nur für den aktuellen Auftrag.
-    Um dauerhaft die CPU zu verwenden und diesen GPU-Fehler zu vermeiden, setzen Sie force_whisper_cpu: true in config.yml.
+    Um dauerhaft die CPU zu verwenden und diesen GPU-Fehler zu vermeiden, setzen Sie device: cpu in %{settings_file}.
   gpu_worker_crash_retry: |-
     Der GPU-Prozess für %{component} wurde unerwartet beendet (Exit-Code %{exitcode}, letzter Schritt: %{stage}). Die Ursache ist unbekannt. Dieser Auftrag wird auf der CPU erneut versucht.
-    Um dauerhaft die CPU zu verwenden, setzen Sie %{option}: true in config.yml.
+    Um dauerhaft die CPU zu verwenden, setzen Sie %{option} in %{settings_file}.
   vad: 'Sprachaktivitätserkennung...'
   language_detect: 'Erkannte Sprache "%{lang}" mit Wahrscheinlichkeit %{prob}'
   server_queue_wait: 'Warten auf Serverplatz (Position %{position})'

@@ -195,7 +195,6 @@ def test_segment_logs_metadata_without_text(app, tmp_path, monkeypatch, capsys, 
 
 def test_local_cpu_retry_restarts_document_and_next_job_uses_gpu(app, tmp_path, monkeypatch):
     from noScribe.worker_errors import WorkerError, error_result
-    monkeypatch.setattr(m, 'force_whisper_cpu', False)
     settings = app.inference_backend.get('local-crispasr').settings
     settings.device = 'auto'
     attempts = []
@@ -215,7 +214,6 @@ def test_local_cpu_retry_restarts_document_and_next_job_uses_gpu(app, tmp_path, 
     app.transcription_worker()
     assert attempts == [False, True, False, True]
     assert settings.device == 'auto'
-    assert m.force_whisper_cpu is False
     for job in jobs:
         assert job.status == m.JobStatus.FINISHED
         transcript = Path(job.transcript_file).read_text(encoding='utf-8')

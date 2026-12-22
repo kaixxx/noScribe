@@ -52,9 +52,6 @@ LOCAL_NEMOTRON_BACKEND = "local-nemotron"
 class LocalWorkerSettings:
     """Machine-specific settings shared by all local inference jobs."""
 
-    cpu_threads: int = 4
-    force_whisper_cpu: bool = False
-    vad_threshold: float = 0.5
     worker_idle_timeout_seconds: float = 900.0
 
 

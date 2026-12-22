@@ -128,13 +128,13 @@ en:
   loading_whisper: 'Loading ASR'
   pyannote_cuda_retry: |-
     PyAnnote CUDA error detected. Retrying on CPU. This retry applies only to the current job.
-    To always use CPU and avoid this CUDA error, set force_pyannote_cpu: true in config.yml.
+    To always use CPU and avoid this CUDA error, set device: cpu in %{settings_file}.
   whisper_cuda_retry: |-
     ASR GPU error detected. Retrying on CPU. This retry applies only to the current job.
-    To always use CPU and avoid this GPU error, set force_whisper_cpu: true in config.yml.
+    To always use CPU and avoid this GPU error, set device: cpu in %{settings_file}.
   gpu_worker_crash_retry: |-
     The %{component} GPU worker exited unexpectedly (exit code %{exitcode}, last stage: %{stage}). The cause is unknown. Retrying this job on CPU.
-    To always use CPU, set %{option}: true in config.yml.
+    To always use CPU, set %{option} in %{settings_file}.
   vad: 'Voice activity detection...'
   language_detect: 'Detected language "%{lang}" with probability %{prob}'
   server_queue_wait: 'Waiting for server slot (position %{position})'

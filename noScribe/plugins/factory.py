@@ -35,34 +35,20 @@ def create_builtin_registry(
     model_paths: Mapping[str, str],
     settings: LocalWorkerSettings | None = None,
     settings_dir: Path | None = None,
-    *,
-    nemotron_defaults: NemotronWorkerSettings | None = None,
 ) -> BackendRegistry:
     """Create the registry without treating built-ins as special at runtime."""
     store = PluginSettingsStore(settings_dir) if settings_dir is not None else None
     faster_settings = FasterWhisperWorkerSettings.from_mapping(
         store.load("local-faster-whisper") if store else {},
-        defaults=FasterWhisperWorkerSettings(
-            device="cpu" if settings.force_whisper_cpu else "auto",
-            cpu_threads=settings.cpu_threads, vad_threshold=settings.vad_threshold,
-        ) if settings is not None else None,
     )
     crispasr_settings = CrispASRWorkerSettings.from_mapping(
         store.load("local-crispasr") if store else {},
-        defaults=CrispASRWorkerSettings(
-            device="cpu" if settings.force_whisper_cpu else "auto",
-            cpu_threads=settings.cpu_threads,
-            vad_threshold=settings.vad_threshold,
-        ) if settings is not None else None,
     )
-    if settings is not None:
-        settings.cpu_threads = crispasr_settings.cpu_threads
-        settings.vad_threshold = crispasr_settings.vad_threshold
     host = LocalInferenceBackend(settings=settings)
     crispasr_models = {name: path for name, path in model_paths.items() if not Path(path).is_dir()}
     faster_models = {name: path for name, path in model_paths.items() if Path(path).is_dir()}
     nemotron_settings = NemotronWorkerSettings.from_mapping(
-        store.load("local-nemotron") if store else {}, defaults=nemotron_defaults,
+        store.load("local-nemotron") if store else {},
     )
     return BackendRegistry([
         LocalCrispASRPlugin(host, crispasr_models, settings=crispasr_settings, settings_store=store),

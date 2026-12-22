@@ -53,8 +53,8 @@ def test_job_honours_bare_false_auto_save(config):
     ('{}\n', ['False', 'False']),
 ])
 def test_startup_reads_manual_cpu_overrides_and_defaults(tmp_path, config_text, expected):
-    """noScribe reads force_whisper_cpu while it is imported, from its config
-    directory; so this runs in a child whose appdirs points into tmp_path.
+    """noScribe migrates force_whisper_cpu when importing the desktop config;
+    this runs in a child whose appdirs points into tmp_path.
     (Environment variables would not do: on Windows appdirs asks the shell.)"""
     child = textwrap.dedent(f"""
         import appdirs
@@ -65,10 +65,13 @@ def test_startup_reads_manual_cpu_overrides_and_defaults(tmp_path, config_text, 
         import yaml
         with open(m.config_file) as f:
             saved = yaml.safe_load(f)
-        assert m.get_config_flag('force_pyannote_cpu', False) is False
-        assert str(saved['force_pyannote_cpu']).lower() == 'false'
-        assert str(saved['force_whisper_cpu']).lower() == {expected[0].lower()!r}
-        print(m.force_whisper_cpu, m.force_pyannote_cpu)
+        from noScribe.plugins.settings import PluginSettingsStore
+        from pathlib import Path
+        store = PluginSettingsStore(Path(m.config_dir) / 'plugin-settings')
+        assert 'force_pyannote_cpu' not in saved
+        assert 'force_whisper_cpu' not in saved
+        print(store.load('local-crispasr')['device'] == 'cpu',
+              store.load('local-pyannote')['device'] == 'cpu')
     """)
     result = subprocess.run([sys.executable, "-c", child], capture_output=True,
                             text=True, cwd=os.getcwd())

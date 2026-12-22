@@ -102,13 +102,13 @@ pt:
   loading_whisper: 'Carregando ASR'
   pyannote_cuda_retry: |-
     Erro CUDA do PyAnnote detectado. Tentando novamente na CPU. Esta nova tentativa aplica-se apenas à tarefa atual.
-    Para usar sempre a CPU e evitar este erro CUDA, defina force_pyannote_cpu: true em config.yml.
+    Para usar sempre a CPU e evitar este erro CUDA, defina device: cpu em %{settings_file}.
   whisper_cuda_retry: |-
     Erro GPU do ASR detectado. Tentando novamente na CPU. Esta nova tentativa aplica-se apenas à tarefa atual.
-    Para usar sempre a CPU e evitar este erro GPU, defina force_whisper_cpu: true em config.yml.
+    Para usar sempre a CPU e evitar este erro GPU, defina device: cpu em %{settings_file}.
   gpu_worker_crash_retry: |-
     O processo GPU do %{component} terminou inesperadamente (código de saída %{exitcode}, última etapa: %{stage}). A causa é desconhecida. Esta tarefa será tentada novamente na CPU.
-    Para usar sempre a CPU, defina %{option}: true em config.yml.
+    Para usar sempre a CPU, defina %{option} em %{settings_file}.
   vad: 'Detecção de atividade de voz...'
   language_detect: 'Idioma detectado "%{lang}" com probabilidade %{prob}'
   language_en_only: 'Tenha em atenção que o modelo de IA selecionado para a transcrição é apenas em inglês.'
