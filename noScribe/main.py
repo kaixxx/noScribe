@@ -3765,10 +3765,10 @@ class App(ctk.CTk):
                             a.name = f'ts_{orig_audio_start_pause}_{orig_audio_end_pause}_{speaker_disp}'
                             a.appendText(pause_str)
                             p.appendChild(a)
-                            self.log(pause_str)
+                            self.log(pause_str, where='screen')
                             if first_segment:
-                                self.logn()
-                                self.logn()
+                                self.logn(where='screen')
+                                self.logn(where='screen')
                         last_segment_end = max(last_segment_end, end)
 
                         # write text to the doc
@@ -3790,7 +3790,7 @@ class App(ctk.CTk):
                                 if new_speaker[:2] == '//': # is overlapping speech, create no new paragraph
                                     if speaker.startswith('//'):
                                         p.lastElementChild.appendText('//')
-                                        self.log('//')
+                                        self.log('//', where='screen')
                                     else:
                                         prev_speaker = speaker
                                     speaker = new_speaker
@@ -3809,12 +3809,12 @@ class App(ctk.CTk):
                                             last_elem.appendText('//')
                                         else:
                                             p.appendText('//')
-                                        self.log('//')
+                                        self.log('//', where='screen')
                                     p = d.createElement('p')
                                     main_body.appendChild(p)
                                     if not first_segment:
-                                        self.logn()
-                                        self.logn()
+                                        self.logn(where='screen')
+                                        self.logn(where='screen')
                                     speaker = new_speaker
                                     speaker_disp = new_speaker_disp
                                     # add timestamp
@@ -3929,7 +3929,7 @@ class App(ctk.CTk):
                         if not first_segment:
                             if speaker.startswith('//') and p.lastElementChild:
                                 p.lastElementChild.appendText('//')
-                                self.log('//')
+                                self.log('//', where='screen')
                             save_doc()
                             job.has_partial_transcript = job.status != JobStatus.FINISHED
                             # A canceled or failed job saves its transcript under
@@ -4084,6 +4084,13 @@ class App(ctk.CTk):
         self.logn(message, 'highlight')
         return True
 
+    def _log_transcription_message(self, level: str, message: str) -> None:
+        # A recovered native session is useful for diagnostics, even when the
+        # job continues successfully. This also handles older remote servers.
+        file_only = level == 'debug' or message.startswith('CrispASR CUDA access violation at ')
+        self.logn(message, 'error' if level == 'error' else None,
+                  where='file' if file_only else 'both')
+
     def _run_whisper_subprocess_stream(self, tmp_audio_file: str, job, on_segment, diarization=None, on_reset=None):
         """Run ASR through the UI-independent local backend."""
         language = None
@@ -4104,8 +4111,7 @@ class App(ctk.CTk):
 
         def log_message(level: str, message: str) -> None:
             mark_transcription_started()
-            self.logn(message, 'error' if level == 'error' else None,
-                      where='file' if level == 'debug' else 'both')
+            self._log_transcription_message(level, message)
 
         def update_progress(percent: float, detail: str | None) -> None:
             mark_transcription_started()
@@ -4235,11 +4241,7 @@ class App(ctk.CTk):
                 if operation == 'diarization':
                     self.logn(f'{diarization_name}: {message}', where='file')
                 else:
-                    self.logn(
-                        message,
-                        'error' if event.get('level') == 'error' else None,
-                        where='file' if event.get('level') == 'debug' else 'both',
-                    )
+                    self._log_transcription_message(event.get('level'), message)
             elif event_type == 'progress' and event.get('pct') is not None:
                 percent = float(event['pct'])
                 if operation == 'diarization':

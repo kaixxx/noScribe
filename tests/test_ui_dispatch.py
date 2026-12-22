@@ -353,7 +353,8 @@ def test_transcription_diagnostics_are_only_written_to_file(combined, capsys):
     messages = [
         ("debug", "Available RAM: 8094 MiB"),
         ("debug", "CrispASR: decoding audio 3533.00–3600.01 s"),
-        ("warn", "Resuming in a fresh process."),
+        ("warn", "CrispASR CUDA access violation at 1636.31 s. Resuming in a fresh process."),
+        ("warn", "Other worker warning."),
     ]
 
     def transcribe(_request, **callbacks):
@@ -377,8 +378,8 @@ def test_transcription_diagnostics_are_only_written_to_file(combined, capsys):
     else:
         app._run_whisper_subprocess_stream("audio.wav", job, on_segment=lambda *_: None)
     assert app.log_file.getvalue().splitlines() == [message for _, message in messages]
-    assert app.log_textbox.text == "Resuming in a fresh process.\n"
-    assert capsys.readouterr().out == "Resuming in a fresh process.\n"
+    assert app.log_textbox.text == "Other worker warning.\n"
+    assert capsys.readouterr().out == "Other worker warning.\n"
 
 
 def _spinner_app(monkeypatch):

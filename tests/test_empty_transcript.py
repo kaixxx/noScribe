@@ -173,7 +173,7 @@ def test_segment_logs_metadata_without_text(app, tmp_path, monkeypatch, capsys, 
     text = " Confidential interview content."
 
     def whisper(path, job, on_segment, diarization=None):
-        on_segment(_segment(text))
+        on_segment(_segment(text, start=2.0))
         on_segment(_segment(" \t ", start=2.0))
         return {}
 
@@ -183,13 +183,18 @@ def test_segment_logs_metadata_without_text(app, tmp_path, monkeypatch, capsys, 
     app.transcription_worker()
 
     assert job.status == m.JobStatus.FINISHED
-    assert text.strip() in capsys.readouterr().out
-    assert text.strip() in Path(job.transcript_file).read_text(encoding="utf-8")
+    live_output = capsys.readouterr().out
+    transcript = Path(job.transcript_file).read_text(encoding="utf-8")
+    assert text.strip() in live_output
+    assert text.strip() in transcript
+    assert "(..)" in live_output
+    assert "(..)" in transcript
     log = (tmp_path / "log" / "transcript.log").read_text(encoding="utf-8")
     assert text.strip() not in log
+    assert "(..)" not in log
     segments = [line for line in log.splitlines() if line.startswith("Segment received:")]
     assert segments == [
-        f"Segment received: start=00:00:01.000 end=00:00:01.500 chars={len(text)}"
+        f"Segment received: start=00:00:02.000 end=00:00:02.500 chars={len(text)}"
     ]
 
 
