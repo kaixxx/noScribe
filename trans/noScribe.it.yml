@@ -174,3 +174,4 @@ it:
   send_queue: 'Invia attività alla coda'
   queue_run_button: 'Esegui'
   download_whisper: Scaricare Whisper large-v3-turbo da Hugging Face (1,63 GB) nella cartella utente? L’audio resta sul dispositivo.
+  language_requires_model: 'Il modello selezionato non supporta %{language}. Seleziona "%{model}" o un altro modello che supporti questa lingua.'

@@ -205,3 +205,4 @@ en:
   queue_tt_edit_job: 'Open the result in the noScribe Editor'
   queue_tt_open_partial_job: 'Open partial result in the noScribe Editor'
   download_whisper: Download Whisper large-v3-turbo from Hugging Face (1.63 GB)? The model will be saved in your user folder. Audio stays local.
+  language_requires_model: '%{language} is not supported by the selected model. Please select "%{model}" or another model that supports this language.'

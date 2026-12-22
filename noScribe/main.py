@@ -930,15 +930,52 @@ def _model_menu_values(app) -> list[str]:
     ]
 
 
+class LanguageOptionMenu(ctk.CTkOptionMenu):
+    """Keep unsupported languages visible and explain why they cannot be selected."""
+
+    unavailable_languages = frozenset()
+
+    def _open_dropdown_menu(self):
+        disabled_color = self._apply_appearance_mode(self.cget("text_color_disabled"))
+        for index, name in enumerate(self.cget("values")):
+            unavailable = name in self.unavailable_languages
+            color = disabled_color if unavailable else ""
+            self._dropdown_menu.entryconfigure(
+                index, foreground=color, activeforeground=color
+            )
+            # Native macOS menus may ignore per-entry text colors.
+            if sys.platform == "darwin":
+                self._dropdown_menu.entryconfigure(
+                    index, label=f"{name}  ⓘ" if unavailable else name
+                )
+        super()._open_dropdown_menu()
+
+    def _dropdown_callback(self, value: str):
+        if value in self.unavailable_languages:
+            tk.messagebox.showinfo(
+                title=t("label_language"),
+                message=t("language_requires_model", language=value, model=WHISPER_LABEL),
+                parent=self.winfo_toplevel(),
+            )
+            return
+        super()._dropdown_callback(value)
+
+
 def _sync_languages(app):
     if not hasattr(app, "option_menu_language"):
         return
     selected = app.transcription_model_options.get(app.option_menu_whisper_model.get())
-    options = [name for name, code in languages.items()
-               if not selected or selected.engine != "cohere_v2"
-               or code == "auto" or code in COHERE_LANGUAGES]
-    app.option_menu_language.configure(values=options)
-    if app.option_menu_language.get() not in options:
+    unavailable = {
+        name for name, code in languages.items()
+        if selected and selected.engine == "cohere_v2"
+        and code != "auto" and code not in COHERE_LANGUAGES
+    }
+    app.option_menu_language.unavailable_languages = frozenset(unavailable)
+    app.option_menu_language.configure(
+        values=sorted(languages, key=lambda name: name in unavailable)
+    )
+    if (app.option_menu_language.get() not in languages
+            or app.option_menu_language.get() in unavailable):
         app.option_menu_language.set("Auto")
 
 
@@ -1100,18 +1137,6 @@ class App(ctk.CTk):
         self.entry_stop = TimeEntry(self.frame_options, width=100)
         self.entry_stop.grid(column='1', row='1', sticky='e', pady=[5,10])
 
-        # language
-        self.label_language = ctk.CTkLabel(self.frame_options, text=t('label_language'))
-        self.label_language.grid(column=0, row=2, sticky='w', pady=5)
-
-        self.option_menu_language = ctk.CTkOptionMenu(self.frame_options, width=100, values=list(languages.keys()), dynamic_resizing=False)
-        self.option_menu_language.grid(column=1, row=2, sticky='e', pady=5)
-        last_language = get_config('last_language', 'auto')
-        if last_language in languages.keys():
-            self.option_menu_language.set(last_language)
-        else:
-            self.option_menu_language.set('Auto')
-        
         # Whisper Model Selection   
         class CustomCTkOptionMenu(ctk.CTkOptionMenu):
             # Custom version that reads available models on drop down
@@ -1153,19 +1178,31 @@ class App(ctk.CTk):
                     _sync_languages(self.noScribe_parent)
         
         self.label_whisper_model = ctk.CTkLabel(self.frame_options, text=t('label_whisper_model'))
-        self.label_whisper_model.grid(column=0, row=3, sticky='w', pady=5)
+        self.label_whisper_model.grid(column=0, row=2, sticky='w', pady=5)
 
         self.option_menu_whisper_model = CustomCTkOptionMenu(self, 
                                                        self.frame_options, 
                                                        width=100,
                                                        values=list(self.transcription_model_options.keys()),
                                                        dynamic_resizing=False)
-        self.option_menu_whisper_model.grid(column=1, row=3, sticky='e', pady=5)
+        self.option_menu_whisper_model.grid(column=1, row=2, sticky='e', pady=5)
         last_transcription_model = str(_model_ref(get_config('last_transcription_model', 'precise'), self.transcription_models))
         selected_label = _model_selection_label(self, last_transcription_model)
         if selected_label is not None:
             self.option_menu_whisper_model.set(selected_label)
-            _sync_languages(self)
+
+        # language
+        self.label_language = ctk.CTkLabel(self.frame_options, text=t('label_language'))
+        self.label_language.grid(column=0, row=3, sticky='w', pady=5)
+
+        self.option_menu_language = LanguageOptionMenu(self.frame_options, width=100, values=list(languages.keys()), dynamic_resizing=False)
+        self.option_menu_language.grid(column=1, row=3, sticky='e', pady=5)
+        last_language = get_config('last_language', 'auto')
+        if last_language in languages.keys():
+            self.option_menu_language.set(last_language)
+        else:
+            self.option_menu_language.set('Auto')
+        _sync_languages(self)
 
         # Mark pauses
         self.label_pause = ctk.CTkLabel(self.frame_options, text=t('label_pause'))

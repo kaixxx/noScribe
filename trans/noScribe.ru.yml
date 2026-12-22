@@ -175,3 +175,4 @@ ru:
   send_queue: 'Отправить задание в очередь'
   queue_run_button: 'Запустить'
   download_whisper: Скачать Whisper large-v3-turbo с Hugging Face (1,63 ГБ) в папку пользователя? Аудио останется на устройстве.
+  language_requires_model: 'Выбранная модель не поддерживает язык %{language}. Выберите "%{model}" или другую модель, поддерживающую этот язык.'

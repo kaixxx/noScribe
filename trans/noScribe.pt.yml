@@ -175,3 +175,4 @@ pt:
   send_queue: 'Enviar tarefa para a fila'
   queue_run_button: 'Executar'
   download_whisper: Baixar Whisper large-v3-turbo do Hugging Face (1,63 GB) para a sua pasta de usuário? O áudio permanece no dispositivo.
+  language_requires_model: 'O modelo selecionado não suporta %{language}. Selecione "%{model}" ou outro modelo compatível com esse idioma.'

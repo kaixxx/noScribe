@@ -174,3 +174,4 @@ ja:
   send_queue: 'ジョブをキューに送る'
   queue_run_button: '実行'
   download_whisper: Hugging Face から Whisper large-v3-turbo（1.63 GB）をユーザーフォルダーにダウンロードしますか？音声は端末内に残ります。
+  language_requires_model: '選択中のモデルは %{language} に対応していません。"%{model}" またはこの言語に対応した別のモデルを選択してください。'

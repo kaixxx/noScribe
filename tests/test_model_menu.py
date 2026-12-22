@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -28,9 +29,9 @@ def test_model_details_identify_local_runtime_only(engine, runtime):
 
 
 class Menu:
-    def __init__(self, value):
+    def __init__(self, value, values=None):
         self.value = value
-        self.values = []
+        self.values = list(values) if values is not None else []
 
     def get(self):
         return self.value
@@ -195,16 +196,60 @@ def test_no_precise_model_uses_first_available_or_none(app):
     assert main._model_selection_label(app, None) is None
 
 def test_language_menu_follows_model(app):
-    app.option_menu_language = Menu("Ukrainian")
+    app.option_menu_language = Menu("Ukrainian", main.languages)
     app.transcription_model_options["fast"] = SimpleNamespace(engine="cohere_v2")
     main._sync_languages(app)
     assert app.option_menu_language.get() == "Auto"
-    assert {main.languages[k] for k in app.option_menu_language.values} == {
+    supported_codes = {
         "auto", "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
+    supported = [name for name, code in main.languages.items() if code in supported_codes]
+    unsupported = [name for name, code in main.languages.items() if code not in supported_codes]
+    assert app.option_menu_language.values == supported + unsupported
+    assert app.option_menu_language.unavailable_languages == frozenset(unsupported)
     app.option_menu_whisper_model.set("precise")
     app.transcription_model_options["precise"] = SimpleNamespace(engine="whisper")
     main._sync_languages(app)
     assert app.option_menu_language.values == list(main.languages)
+    assert not app.option_menu_language.unavailable_languages
+
+
+def test_unavailable_language_shows_hint_without_changing_selection(monkeypatch):
+    menu = object.__new__(main.LanguageOptionMenu)
+    menu.unavailable_languages = frozenset({"Ukrainian"})
+    menu.winfo_toplevel = Mock(return_value=None)
+    select = Mock()
+    dialog = Mock()
+    monkeypatch.setattr(main.ctk.CTkOptionMenu, "_dropdown_callback", select)
+    monkeypatch.setattr(main.tk.messagebox, "showinfo", dialog)
+    monkeypatch.setattr(main, "t", lambda key, **kwargs: str(kwargs))
+
+    menu._dropdown_callback("Ukrainian")
+    select.assert_not_called()
+    assert "Ukrainian" in dialog.call_args.kwargs["message"]
+    assert main.WHISPER_LABEL in dialog.call_args.kwargs["message"]
+
+    menu._dropdown_callback("German")
+    select.assert_called_once_with("German")
+    assert dialog.call_count == 1
+
+
+def test_unavailable_languages_are_grayed_and_can_be_reenabled(monkeypatch):
+    menu = object.__new__(main.LanguageOptionMenu)
+    menu.unavailable_languages = frozenset({"Ukrainian"})
+    menu.cget = lambda key: {"values": ["German", "Ukrainian"],
+                            "text_color_disabled": "gray60"}[key]
+    menu._apply_appearance_mode = lambda color: color
+    menu._dropdown_menu = Mock()
+    monkeypatch.setattr(main.ctk.CTkOptionMenu, "_open_dropdown_menu", Mock())
+    menu._open_dropdown_menu()
+    menu._dropdown_menu.entryconfigure.assert_any_call(
+        1, foreground="gray60", activeforeground="gray60"
+    )
+    menu.unavailable_languages = frozenset()
+    menu._open_dropdown_menu()
+    menu._dropdown_menu.entryconfigure.assert_any_call(
+        1, foreground="", activeforeground=""
+    )
 
 
 def test_declining_whisper_download_preserves_selection(app, monkeypatch):
@@ -216,13 +261,12 @@ def test_declining_whisper_download_preserves_selection(app, monkeypatch):
 
 
 def test_confirmed_whisper_is_registered_without_restart(app, monkeypatch, tmp_path):
-    from unittest.mock import Mock
     from noScribe.plugins.factory import create_builtin_registry
 
     monkeypatch.setattr(main.tk.messagebox, "askyesno", lambda **kwargs: True)
     app.inference_backend = create_builtin_registry({})
     app.user_models_dir = tmp_path
-    app.option_menu_language = Menu("German")
+    app.option_menu_language = Menu("German", main.languages)
     app.option_menu_whisper_model.configure = Mock()
     main._update_transcription_model_catalog(app)
     install = Mock(return_value=tmp_path / main.WHISPER.filename)
