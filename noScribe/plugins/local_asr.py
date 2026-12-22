@@ -23,8 +23,8 @@ class LocalASRPlugin:
     def register_model(self, name, path):
         self._model_paths[name] = str(path)
 
-    def _descriptor(self, name, engine, capabilities):
-        return ModelDescriptor(ref=ModelRef(self.manifest.id, name), display_name=name,
+    def _descriptor(self, name, engine, capabilities, *, display_name=None):
+        return ModelDescriptor(ref=ModelRef(self.manifest.id, name), display_name=display_name or name,
                                engine=engine, capabilities=frozenset(capabilities))
 
     def _worker_args(self, request, device_override):

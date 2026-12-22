@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryFile
 
-from ...asr_assets import BUNDLED, COHERE_LANGUAGES
+from ...asr_assets import BUNDLED, COHERE_LANGUAGES, WHISPER_LABEL
 
 RATE = 16000
 
@@ -157,7 +157,7 @@ def configure(session, path, args):
     language = args.get("language")
     if session.backend == "cohere_v2":
         if args.get("multilingual") or language not in (None, "auto", *COHERE_LANGUAGES):
-            raise ValueError("Unsupported Cohere language. Select Whisper - more languages.")
+            raise ValueError(f"Unsupported Cohere language. Select {WHISPER_LABEL}.")
         session.set_beam_size(1 if path.name == BUNDLED["fast"].filename else 5)
         session.set_transcript_mode("verbatim" if args.get("include_disfluencies") else "clean")
     session.set_word_timestamps(True)

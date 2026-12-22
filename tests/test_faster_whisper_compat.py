@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from noScribe.asr_assets import BUNDLED, WHISPER_LABEL, WHISPER
+from noScribe.asr_assets import BUNDLED, WHISPER_MODEL_ID, WHISPER
 from noScribe.audio.convert import ToFlac
 from noScribe.server.config import ServerConfig
 from noScribe.server.jobs import JobSnapshot, JobState, JobTask
@@ -28,11 +28,11 @@ def _directory(folder):
 def test_mixed_catalogue(tmp_path, monkeypatch):
     monkeypatch.setattr("noScribe.transcription.ROOT", None)
     custom = _directory(tmp_path / "Interview DE")
-    for name in (*BUNDLED, WHISPER_LABEL):
+    for name in (*BUNDLED, WHISPER_MODEL_ID):
         _directory(tmp_path / name)
     ggml = tmp_path / WHISPER.filename
     ggml.write_bytes(struct.pack("<4sii36x", b"lmgg", 51866, 1500))
-    expected = {"Interview DE": str(custom), WHISPER_LABEL: str(ggml)}
+    expected = {"Interview DE": str(custom), WHISPER_MODEL_ID: str(ggml)}
     assert discover_whisper_models(tmp_path) == expected
     local = WhisperModelManager(tmp_path).get_installed_models()
     assert {k: str(v.path) for k, v in local.items()} == expected
@@ -43,8 +43,8 @@ def test_mixed_catalogue(tmp_path, monkeypatch):
         models = {m.ref.model_id: m for m in registry.list_models("transcription")}
         assert models["Interview DE"].engine == "faster-whisper"
         assert models["Interview DE"].ref.backend_id == "local-faster-whisper"
-        assert models[WHISPER_LABEL].engine == "whisper"
-        assert models[WHISPER_LABEL].ref.backend_id == "local-crispasr"
+        assert models[WHISPER_MODEL_ID].engine == "whisper"
+        assert models[WHISPER_MODEL_ID].ref.backend_id == "local-crispasr"
         assert "multilingual" in models["Interview DE"].capabilities
     finally:
         registry.close()

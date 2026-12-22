@@ -120,7 +120,9 @@ or unsupported settings fail explicitly. Settings are not included in model
 catalogues or sent with remote jobs.
 
 The two ASR plugins replace the development-only `local-whisper` plugin.
-Its old IDs and `local-whisper.yml` settings are not migrated or aliased.
+Its old IDs are not aliased and `local-whisper.yml` settings are not migrated.
+The desktop config loader separately normalizes saved selections of the three
+standard ASR models; it preserves custom and remote model references.
 Desktop and server must be updated together. Model files remain in their
 existing directories and are assigned by format. `local_asr.py` shares small
 adapter helpers; `inference.py` and `worker_channel.py` share process control.

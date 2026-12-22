@@ -95,4 +95,30 @@ def load_config(config_file: str | Path) -> ConfigLoadResult:
             path,
             f"expected a YAML mapping, got {type(loaded).__name__}",
         )
+    migrate_model_selection(loaded)
     return ConfigLoadResult(config=loaded)
+
+
+def migrate_model_selection(config: dict) -> None:
+    """Normalize saved built-in selections while preserving custom/remote refs."""
+    from .asr_assets import MODEL_LABELS, WHISPER_MODEL_ID
+
+    if 'last_whisper_model' in config:
+        config.setdefault('last_transcription_model', config.pop('last_whisper_model'))
+    value = config.get('last_transcription_model')
+    if not isinstance(value, str):
+        return
+    name = value.strip()
+    if ':' in name:
+        backend, name = name.split(':', 1)
+        if backend not in {'local-whisper', 'local-crispasr'}:
+            return
+    aliases = {key.casefold(): key for key in MODEL_LABELS}
+    aliases.update({label.casefold(): key for key, label in MODEL_LABELS.items()})
+    aliases.update({
+        'whisper- more languages': WHISPER_MODEL_ID,
+        'whisper-more languages': WHISPER_MODEL_ID,
+    })
+    model_id = aliases.get(name.casefold())
+    if model_id is not None:
+        config['last_transcription_model'] = f'local-crispasr:{model_id}'

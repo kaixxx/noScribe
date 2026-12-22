@@ -3,7 +3,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from .asr_assets import BUNDLED, ROOT, WHISPER, WHISPER_LABEL
+from .asr_assets import BUNDLED, ROOT, WHISPER, WHISPER_MODEL_ID
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ def discover(directory):
     for entry in sorted(directory.iterdir(), key=lambda p: p.name.casefold()):
         if entry.is_dir() and entry.name == "vad":
             continue
-        if (entry.is_dir() and entry.name not in BUNDLED and entry.name != WHISPER_LABEL
+        if (entry.is_dir() and entry.name not in BUNDLED and entry.name != WHISPER_MODEL_ID
                 and ":" not in entry.name and engine(entry) == "faster-whisper"):
             yield WhisperModel(entry.name, entry.resolve())
             continue
@@ -40,13 +40,13 @@ def discover(directory):
             name = entry.name if entry.is_dir() else path.stem
             if name in BUNDLED and path.name != BUNDLED[name].filename:
                 continue
-            if name == WHISPER_LABEL and path.name != WHISPER.filename:
+            if name == WHISPER_MODEL_ID and path.name != WHISPER.filename:
                 continue
             if ":" in name or not engine(path):
                 logger.warning("Ignoring unsupported model %s", path)
                 continue
             if path.name == WHISPER.filename:
-                name = WHISPER_LABEL
+                name = WHISPER_MODEL_ID
             yield WhisperModel(name, path.resolve())
             break
 

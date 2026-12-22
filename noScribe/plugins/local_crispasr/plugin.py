@@ -1,5 +1,6 @@
 """CrispASR capabilities and native-session recovery policy."""
 from ...inference import InferenceCancelled
+from ...asr_assets import MODEL_LABELS
 from .models import engine
 from ..local_asr import LocalASRPlugin
 from .settings import CrispASRWorkerSettings
@@ -25,7 +26,8 @@ class LocalCrispASRPlugin(LocalASRPlugin):
                     capabilities.add('word_timestamps')
                 if 'language-detect' in caps:
                     capabilities.add('language_detection')
-            models.append(self._descriptor(name, backend, capabilities))
+            models.append(self._descriptor(name, backend, capabilities,
+                                           display_name=MODEL_LABELS.get(name, name)))
         return models
 
     def transcribe(self, request, *, device_override=None, **callbacks):

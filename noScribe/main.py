@@ -48,7 +48,7 @@ import customtkinter as ctk
 import i18n
 import yaml
 from customtkinter.windows.widgets.scaling import CTkScalingBaseClass
-from .asr_assets import COHERE_LANGUAGES, WHISPER, WHISPER_LABEL
+from .asr_assets import COHERE_LANGUAGES, WHISPER, WHISPER_LABEL, WHISPER_MODEL_ID
 from .plugins.local_crispasr.worker import pause_boundaries
 from i18n import t
 from PIL import Image
@@ -1194,8 +1194,8 @@ class App(ctk.CTk):
                                                        values=list(self.transcription_model_options.keys()),
                                                        dynamic_resizing=False)
         self.option_menu_whisper_model.grid(column=1, row=3, sticky='e', pady=5)
-        last_whisper_model = str(_model_ref(get_config('last_whisper_model', 'precise'), self.transcription_models))
-        selected_label = _model_selection_label(self, last_whisper_model)
+        last_transcription_model = str(_model_ref(get_config('last_transcription_model', 'precise'), self.transcription_models))
+        selected_label = _model_selection_label(self, last_transcription_model)
         if selected_label is not None:
             self.option_menu_whisper_model.set(selected_label)
             _sync_languages(self)
@@ -2057,7 +2057,7 @@ class App(ctk.CTk):
                 tk.messagebox.showerror(title=WHISPER_LABEL, message=error)
                 return
             plugin = self.inference_backend.get(LOCAL_CRISPASR_BACKEND)
-            plugin.register_model(WHISPER_LABEL, str(path))
+            plugin.register_model(WHISPER_MODEL_ID, str(path))
             _update_transcription_model_catalog(self)
             menu.configure(values=_model_menu_values(self))
             menu.set(WHISPER_LABEL)
@@ -3092,7 +3092,7 @@ class App(ctk.CTk):
             self.option_menu_whisper_model.get()
         )
         if selected_model is not None:
-            config['last_whisper_model'] = str(selected_model.ref)
+            config['last_transcription_model'] = str(selected_model.ref)
         config['last_pause'] = self.option_menu_pause.get()
         config['last_overlapping'] = self.check_box_overlapping.get()
         config['last_timestamps'] = self.check_box_timestamps.get()

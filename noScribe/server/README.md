@@ -52,13 +52,13 @@ Each ASR plugin has its own settings file. The previous development-only
 `local-whisper` IDs and settings file are not supported; update the desktop
 and server together and use the new plugin defaults or configure new files.
 
-We recommend also installing **Whisper - more languages** (Whisper large-v3-turbo)
+We recommend also installing **more languages (Whisper)** (Whisper large-v3-turbo)
 so users can transcribe languages outside the Cohere models' language set.
 An administrator should install it before offering the server to users.
 From the source checkout, using the server's Python environment, run:
 
 ```bash
-python -c "from noScribe.asr_assets import ROOT, WHISPER, WHISPER_LABEL; print(WHISPER.install(ROOT / WHISPER_LABEL))"
+python -c "from noScribe.asr_assets import ROOT, WHISPER, WHISPER_MODEL_ID; print(WHISPER.install(ROOT / WHISPER_MODEL_ID))"
 ```
 
 This explicitly downloads the pinned model into
@@ -131,7 +131,7 @@ checkpoint at `/opt/noscribe/noScribe/plugins/local_nemotron/model`. If the
 checkout contains an LFS pointer, the build fails and asks you to run
 `git lfs pull`. Both plugins load from disk at runtime.
 
-Whisper - more languages is not included in the standard image. We recommend
+more languages (Whisper) is not included in the standard image. We recommend
 provisioning it as described above in an administrator-managed model directory
 and mounting that directory read-only using `whisper_models_dir`. Include the
 `fast/` and `precise/` subdirectories there as well to retain both Cohere models.

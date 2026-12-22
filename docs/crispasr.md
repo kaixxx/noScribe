@@ -29,9 +29,16 @@ Build with `python -m PyInstaller pyinstaller/noScribe_win.spec` or the correspo
 
 | Menu | Weight | Decoding |
 |---|---|---|
-| fast | [Cohere Transcribe 2 Nano Q8_0](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) | Greedy, including upstream loop recovery |
-| precise | [Cohere Transcribe 2 Q5_K](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF) | Beam 5 |
-| Whisper - more languages | [Whisper large-v3-turbo GGML](https://huggingface.co/ggerganov/whisper.cpp) | Unquantized distribution, beam 5 |
+| fast (Cohere nano) | [Cohere Transcribe 2 Nano Q8_0](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) | Greedy, including upstream loop recovery |
+| precise (Cohere 2b) | [Cohere Transcribe 2 Q5_K](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF) | Beam 5 |
+| more languages (Whisper) | [Whisper large-v3-turbo GGML](https://huggingface.co/ggerganov/whisper.cpp) | Unquantized distribution, beam 5 |
+
+These are display names. Model IDs (`fast`, `precise`, `Whisper - more languages`),
+file locations and server references remain unchanged. Loading desktop config
+normalizes old built-in selections to their `local-crispasr:<model>` references,
+including known `local-whisper` selections. The former `last_whisper_model`
+key becomes `last_transcription_model`; normal config saving persists the result.
+Custom and remote selections are preserved.
 
 `noScribe/asr_assets.py` pins the Hugging Face revisions and SHA-256 digests. Both Cohere weights (Apache-2.0) and [Silero VAD 6.3](https://huggingface.co/cstr/silero-vad-GGUF) (MIT) live under `models/`. CrispASR ships its MIT license and third-party notices with its wheel. Review the [Whisper license](https://github.com/openai/whisper/blob/main/LICENSE) and individual custom model terms before redistribution.
 

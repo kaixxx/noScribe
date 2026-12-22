@@ -53,7 +53,13 @@ BUNDLED = {
 WHISPER = Asset("ggerganov/whisper.cpp",
                 "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-large-v3-turbo.bin",
                 "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69")
-WHISPER_LABEL = "Whisper - more languages"
+WHISPER_MODEL_ID = "Whisper - more languages"
+WHISPER_LABEL = "more languages (Whisper)"
+MODEL_LABELS = {
+    "precise": "precise (Cohere 2b)",
+    "fast": "fast (Cohere nano)",
+    WHISPER_MODEL_ID: WHISPER_LABEL,
+}
 COHERE_LANGUAGES = frozenset("ar de el en es fr it ja ko nl pl pt vi zh".split())
 ROOT = Path(__file__).resolve().parent.parent / "models"
 VAD_PATH = ROOT / "vad" / BUNDLED["vad"].filename
