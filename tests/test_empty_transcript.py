@@ -172,6 +172,14 @@ def test_segment_logs_metadata_without_text(app, tmp_path, monkeypatch, capsys, 
     monkeypatch.setattr(app, "logn", m.App.logn.__get__(app))
     text = " Confidential interview content."
 
+    def detect_pauses(*args):
+        log = (tmp_path / "log" / "transcript.log").read_text(encoding="utf-8")
+        assert "Voice activity detection..." in log
+        assert "Loading ASR" not in log
+        return 3, []
+
+    monkeypatch.setattr(m, "pause_boundaries", detect_pauses)
+
     def whisper(path, job, on_segment, diarization=None):
         on_segment(_segment(text, start=2.0))
         on_segment(_segment(" \t ", start=2.0))
@@ -189,9 +197,11 @@ def test_segment_logs_metadata_without_text(app, tmp_path, monkeypatch, capsys, 
     assert text.strip() in transcript
     assert "(..)" in live_output
     assert "(..)" in transcript
+    assert live_output.index("Voice activity detection...") < live_output.index("Loading ASR")
     log = (tmp_path / "log" / "transcript.log").read_text(encoding="utf-8")
     assert text.strip() not in log
     assert "(..)" not in log
+    assert log.index("Voice activity detection...") < log.index("Loading ASR")
     segments = [line for line in log.splitlines() if line.startswith("Segment received:")]
     assert segments == [
         f"Segment received: start=00:00:02.000 end=00:00:02.500 chars={len(text)}"

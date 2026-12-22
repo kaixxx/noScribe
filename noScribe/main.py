@@ -3546,7 +3546,6 @@ class App(ctk.CTk):
 
                     self.logn()
                     self.logn(t('start_transcription'), 'highlight')
-                    self.logn(t('loading_whisper'))
 
                 info = None
                 transcription_success = False
@@ -3650,6 +3649,7 @@ class App(ctk.CTk):
                     # the upload file when the entire job runs remotely.
                     vad_threshold = self.inference_backend.get(LOCAL_CRISPASR_BACKEND).settings.vad_threshold
                     sampling_rate = 16000
+                    self.logn(t('vad'))
                     duration, speech_chunks = pause_boundaries(
                         primary_audio_file, vad_threshold, lambda: self.cancel)
 
@@ -3903,6 +3903,7 @@ class App(ctk.CTk):
                                     'Remote workflow returned no transcription metadata.'
                                 )
                         else:
+                            self.logn(t('loading_whisper'))
                             info = self._run_whisper_subprocess_stream(
                                 transcription_audio, job, on_segment,
                                 diarization=diarization_result,
