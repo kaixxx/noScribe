@@ -53,6 +53,7 @@ BUNDLED = {
 WHISPER = Asset("ggerganov/whisper.cpp",
                 "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-large-v3-turbo.bin",
                 "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69")
+WHISPER_SIZE_BYTES = 1_624_555_275
 WHISPER_MODEL_ID = "Whisper - more languages"
 WHISPER_LABEL = "more languages (Whisper)"
 MODEL_LABELS = {

@@ -203,5 +203,10 @@ de:
   # Additional UI buttons
   send_queue: 'Auftrag in Warteschlange senden'
   queue_run_button: 'Ausführen'
-  download_whisper: Whisper large-v3-turbo von Hugging Face herunterladen (1,63 GB)? Das Modell wird im Benutzerordner gespeichert. Audiodaten bleiben lokal.
+  download_whisper: |-
+    Bevor das Modell verwendet werden kann, muss es einmalig heruntergeladen und lokal installiert werden (1,63 GB).
+    Das Modell wird im Benutzerordner gespeichert. Audiodaten bleiben immer komplett lokal. Jetzt herunterladen?
   language_requires_model: '%{language} wird vom ausgewählten Modell nicht unterstützt. Wähle bitte "%{model}" oder ein anderes Modell, das diese Sprache unterstützt.'
+  whisper_download_progress: 'Whisper-Download: %{percent} %'
+  whisper_download_complete: 'Whisper-Modell erfolgreich heruntergeladen und installiert.'
+  whisper_download_failed: 'Download des Whisper-Modells fehlgeschlagen.'

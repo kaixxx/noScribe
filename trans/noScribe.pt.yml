@@ -174,5 +174,10 @@ pt:
   # Botões adicionais da UI
   send_queue: 'Enviar tarefa para a fila'
   queue_run_button: 'Executar'
-  download_whisper: Baixar Whisper large-v3-turbo do Hugging Face (1,63 GB) para a sua pasta de usuário? O áudio permanece no dispositivo.
+  download_whisper: |-
+    Antes de usar o modelo, é necessário baixá-lo e instalá-lo localmente uma única vez (1,63 GB).
+    O modelo será salvo na sua pasta de usuário. Os dados de áudio sempre permanecem inteiramente no seu dispositivo. Baixar agora?
   language_requires_model: 'O modelo selecionado não suporta %{language}. Selecione "%{model}" ou outro modelo compatível com esse idioma.'
+  whisper_download_progress: 'Download do Whisper: %{percent}%'
+  whisper_download_complete: 'Modelo Whisper baixado e instalado com sucesso.'
+  whisper_download_failed: 'Falha no download do modelo Whisper.'

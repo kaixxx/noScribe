@@ -176,7 +176,13 @@ zh-CN: &defaults
   queue_run_button: '运行'
 
   language_requires_model: '所选模型不支持 %{language}。请选择 "%{model}" 或其他支持该语言的模型。'
+  whisper_download_progress: 'Whisper 下载进度：%{percent}%'
+  whisper_download_complete: 'Whisper 模型已成功下载并安装。'
+  whisper_download_failed: 'Whisper 模型下载失败。'
+
+  download_whisper: |-
+    使用此模型之前，需要进行一次下载并在本地安装（1.63 GB）。
+    模型将保存在用户文件夹中。音频数据始终完全保留在本地。现在下载吗？
 
 zh:
   <<: *defaults
-  download_whisper: 从 Hugging Face 下载 Whisper large-v3-turbo（1.63 GB）至用户文件夹？音频保留在本地。

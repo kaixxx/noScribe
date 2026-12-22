@@ -204,5 +204,10 @@ en:
   queue_tt_repeat_job: 'Repeat this job'
   queue_tt_edit_job: 'Open the result in the noScribe Editor'
   queue_tt_open_partial_job: 'Open partial result in the noScribe Editor'
-  download_whisper: Download Whisper large-v3-turbo from Hugging Face (1.63 GB)? The model will be saved in your user folder. Audio stays local.
+  download_whisper: |-
+    Before the model can be used, it must be downloaded and installed locally once (1.63 GB).
+    The model will be saved in your user folder. Audio data always stays entirely local. Download now?
   language_requires_model: '%{language} is not supported by the selected model. Please select "%{model}" or another model that supports this language.'
+  whisper_download_progress: 'Whisper download: %{percent}%'
+  whisper_download_complete: 'Whisper model downloaded and installed successfully.'
+  whisper_download_failed: 'Whisper model download failed.'

@@ -47,7 +47,7 @@ import appdirs
 import customtkinter as ctk
 import i18n
 from customtkinter.windows.widgets.scaling import CTkScalingBaseClass
-from .asr_assets import COHERE_LANGUAGES, WHISPER, WHISPER_LABEL, WHISPER_MODEL_ID
+from .asr_assets import COHERE_LANGUAGES, WHISPER, WHISPER_LABEL, WHISPER_MODEL_ID, WHISPER_SIZE_BYTES
 from .plugins.local_crispasr.worker import pause_boundaries
 from i18n import t
 from PIL import Image
@@ -2053,11 +2053,16 @@ class App(ctk.CTk):
         self._installing_whisper = True
         menu = self.option_menu_whisper_model
         menu.configure(state="disabled")
+        self.tabview.set(t("tab_log"))
+        source_url = f"https://huggingface.co/{WHISPER.repo}/blob/{WHISPER.revision}/{WHISPER.filename}"
+        self.logn(source_url, link=source_url, where="screen")
+        self.logr(t("whisper_download_progress", percent=0), where="screen")
 
         def finish(path=None, error=None):
             self._installing_whisper = False
             menu.configure(state="normal")
             if error:
+                self.logn(t("whisper_download_failed"), "error", where="screen")
                 tk.messagebox.showerror(title=WHISPER_LABEL, message=error)
                 return
             plugin = self.inference_backend.get(LOCAL_CRISPASR_BACKEND)
@@ -2066,12 +2071,23 @@ class App(ctk.CTk):
             menu.configure(values=_model_menu_values(self))
             menu.set(WHISPER_LABEL)
             _sync_languages(self)
+            self.logr(t("whisper_download_progress", percent=100), where="screen")
+            self.logn(t("whisper_download_complete"), "highlight", where="screen")
 
         def download():
             try:
+                last_percent = 0
+
                 def progress(size):
-                    if size % (32 * 1024**2) == 0:
-                        self._dispatch_ui(lambda: self.logn(f"Whisper {size // 1024**2} MiB"))
+                    nonlocal last_percent
+                    # Completion is reported only after the asset is verified.
+                    percent = min(99, size * 100 // WHISPER_SIZE_BYTES)
+                    if percent > last_percent:
+                        last_percent = percent
+                        self._dispatch_ui(partial(
+                            self.logr, t("whisper_download_progress", percent=percent),
+                            where="screen",
+                        ))
 
                 path = WHISPER.install(self.user_models_dir, progress)
                 self._dispatch_ui(partial(finish, path))

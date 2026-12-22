@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -59,6 +59,7 @@ def app(monkeypatch):
         _remote_model_refresh_in_progress=False, _remote_model_refresh_pending=False,
         _remote_models_refreshed_at=float("-inf"), _last_remote_refresh_errors=(),
         _worker_threads=[], _dispatch_ui=ui_tasks.append,
+        tabview=Mock(),
         logn=lambda *args, **kwargs: None,
         ui_tasks=ui_tasks,
     )
@@ -257,6 +258,7 @@ def test_declining_whisper_download_preserves_selection(app, monkeypatch):
     assert main.WHISPER_LABEL in main._model_menu_values(app)
     main.App.install_whisper(app)
     assert not app._worker_threads
+    app.tabview.set.assert_not_called()
     assert app.option_menu_whisper_model.get() == "fast"
 
 
@@ -268,15 +270,66 @@ def test_confirmed_whisper_is_registered_without_restart(app, monkeypatch, tmp_p
     app.user_models_dir = tmp_path
     app.option_menu_language = Menu("German", main.languages)
     app.option_menu_whisper_model.configure = Mock()
+    app.logr = Mock()
+    app.logn = Mock()
+    monkeypatch.setattr(main, "t", lambda key, **kwargs: (
+        f"{kwargs['percent']}%" if key == "whisper_download_progress" else key
+    ))
     main._update_transcription_model_catalog(app)
-    install = Mock(return_value=tmp_path / main.WHISPER.filename)
-    monkeypatch.setattr(main, "WHISPER", SimpleNamespace(install=install))
+    model_path = tmp_path / main.WHISPER.filename
+
+    def download(directory, progress):
+        progress(main.WHISPER_SIZE_BYTES // 4 + 1)
+        progress(main.WHISPER_SIZE_BYTES // 4 + 2)
+        progress(main.WHISPER_SIZE_BYTES // 2 + 1)
+        progress(main.WHISPER_SIZE_BYTES)
+        return model_path
+
+    install = Mock(side_effect=download)
+    monkeypatch.setattr(type(main.WHISPER), "install", install)
     assert main.WHISPER_LABEL in main._model_menu_values(app)
     install.assert_not_called()
     main.App.install_whisper(app)
+    app.tabview.set.assert_called_once_with("tab_log")
+    source_url = f"https://huggingface.co/{main.WHISPER.repo}/blob/{main.WHISPER.revision}/{main.WHISPER.filename}"
+    app.logn.assert_called_once_with(source_url, link=source_url, where="screen")
     app._worker_threads[0].join(timeout=3)
-    app.ui_tasks.pop(0)()
+    assert not app._worker_threads[0].is_alive()
+    app.logr.assert_called_once_with("0%", where="screen")
+    while app.ui_tasks:
+        app.ui_tasks.pop(0)()
     install.assert_called_once()
+    assert app.logr.call_args_list == [
+        call(f"{percent}%", where="screen") for percent in (0, 25, 50, 99, 100)
+    ]
+    assert app.logn.call_args_list == [
+        call(source_url, link=source_url, where="screen"),
+        call("whisper_download_complete", "highlight", where="screen"),
+    ]
     assert app.option_menu_whisper_model.get() == main.WHISPER_LABEL
     assert main._model_menu_values(app).count(main.WHISPER_LABEL) == 1
     assert "Ukrainian" in app.option_menu_language.values
+
+
+def test_failed_whisper_download_does_not_report_completion(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(main.tk.messagebox, "askyesno", lambda **kwargs: True)
+    showerror = Mock()
+    monkeypatch.setattr(main.tk.messagebox, "showerror", showerror)
+    app.user_models_dir = tmp_path
+    app.option_menu_whisper_model.configure = Mock()
+    app.logr = Mock()
+    app.logn = Mock()
+
+    def download(directory, progress):
+        progress(main.WHISPER_SIZE_BYTES)
+        raise ValueError("SHA-256 mismatch")
+
+    monkeypatch.setattr(type(main.WHISPER), "install", Mock(side_effect=download))
+    main.App.install_whisper(app)
+    app._worker_threads[0].join(timeout=3)
+    while app.ui_tasks:
+        app.ui_tasks.pop(0)()
+    app.logn.assert_called_with("whisper_download_failed", "error", where="screen")
+    assert app.logr.call_count == 2  # Start and 99%, never 100%.
+    showerror.assert_called_once()
+    assert app.option_menu_whisper_model.get() == "fast"

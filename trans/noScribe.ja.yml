@@ -173,5 +173,10 @@ ja:
   # 追加のUIボタン
   send_queue: 'ジョブをキューに送る'
   queue_run_button: '実行'
-  download_whisper: Hugging Face から Whisper large-v3-turbo（1.63 GB）をユーザーフォルダーにダウンロードしますか？音声は端末内に残ります。
+  download_whisper: |-
+    このモデルを使用するには、初回のみダウンロードしてローカルにインストールする必要があります（1.63 GB）。
+    モデルはユーザーフォルダーに保存されます。音声データは常に完全にローカルに保持されます。今すぐダウンロードしますか？
   language_requires_model: '選択中のモデルは %{language} に対応していません。"%{model}" またはこの言語に対応した別のモデルを選択してください。'
+  whisper_download_progress: 'Whisper のダウンロード: %{percent}%'
+  whisper_download_complete: 'Whisper モデルのダウンロードとインストールが完了しました。'
+  whisper_download_failed: 'Whisper モデルのダウンロードに失敗しました。'
