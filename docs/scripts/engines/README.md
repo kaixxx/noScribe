@@ -1,6 +1,6 @@
 # Scoring other people's ASR engines
 
-Six throwaway-shaped scripts that turned out to be worth keeping, because the
+Nine throwaway-shaped scripts that turned out to be worth keeping, because the
 question "is there something better than Voxtral for German interviews yet?"
 keeps coming back and rebuilding the harness each time is the expensive part.
 
@@ -21,9 +21,16 @@ The audio is private and lives outside the repository.
 
 The results and what they mean are in
 [`../../other-asr-engines.md`](../../other-asr-engines.md). The short version,
-confirmed six times over now: **FLEURS ranks
+confirmed eight times over now: **FLEURS ranks
 these models in an order that real German conversation does not.** Use these
 scripts to find candidates, never to decide.
+
+`crispasr_wer.py` adds a fourth yardstick the others lack: AMI's English
+meetings, whose every word carries a hand-annotated start time. It scores word
+error with and without fillers, how many annotated fillers an engine finds,
+and how far its word starts lie from the annotation. The audio and annotation
+come from the AMI corpus (CC BY 4.0) and live in `benchmarks-local/ami/`
+(`AMI_DIR` overrides the path).
 
 ## The scripts
 
@@ -34,7 +41,10 @@ scripts to find candidates, never to decide.
 | `qwen_asr_wer.py` | `Qwen/Qwen3-ASR-1.7B-hf` | nothing |
 | `vibevoice_wer.py` | `microsoft/VibeVoice-ASR-HF` | nothing |
 | `cohere_asr_wer.py` | `CohereLabs/cohere-transcribe-03-2026` | nothing (gated repo — accept on the model page first) |
+| `cohere2_asr_wer.py` | `CohereLabs/cohere-transcribe-2.0` and `-2.0-nano` | transformers 5.27, installed with `--no-deps` into a folder put in front of the venv by `PYTHONPATH` |
+| `crisperwhisper_wer.py` | `nyralabs/CrisperWhisper2.0_large` | `crisperwhisper[transformers]`, in a throwaway venv |
 | `transcribe_cpp_wer.py` | Voxtral Q8_0 GGUF via transcribe.cpp | the `transcribe` CLI, built from source |
+| `crispasr_wer.py` | any GGUF CrispASR runs (Cohere 2.0, Voxtral, ...) | the `crispasr` CLI, built from source; AMI meetings for `ami` |
 
 "nothing" means transformers already supports the architecture natively, so the
 venv does not have to be touched at all. `parakeet-mlx` is the one exception: it
@@ -59,9 +69,10 @@ The `arm` argument differs per engine, because the interesting knob does:
 Parakeet takes a beam width, Nemotron takes `language[@right_context]`, Qwen
 takes `de` / `auto` / `chunkN` / `vocab:…`, Cohere takes its decoder-prompt toggles (`plain`, `nopnc`, `itn`, `timestamp`,
 `diarize`) and has a `tokens` mode that reports which of them the tokenizer
-actually knows. VibeVoice needs no arm; it emits speaker, time and text anyway.
+actually knows; Cohere 2.0 takes `mode[@size][@language]` (`clean`/`verbatim`,
+`2b`/`nano`, `de`/`auto`) and adds `times` and `silence` modes. CrisperWhisper takes `intended` / `verbatim`, optionally `@turbo` and the other sizes. `crispasr_wer.py` takes the CLI and the GGUF before the reference, and flags instead of an arm: `--lang`, `--mode clean|verbatim`, `--cpu`, `--threads N`, `--align` (CrispASR's CTC aligner), `--chunk N` (cut into N-second pieces), `--timeout N` and `--nowarm`; its `ami` and `amiscore` modes score a meeting, the latter for words a different engine wrote. Beside it, `crispasr-voxtral-fa-kv-view.patch` is the fix for CrispASR v0.8.58's slow Voxtral decoder, merged upstream after that release (8f36237); on v0.8.58 itself, `git apply` it in the CrispASR checkout before building to reproduce the patched speeds. VibeVoice needs no arm; it emits speaker, time and text anyway.
 
-## Adding a seventh
+## Adding a tenth
 
 Copy the closest script and keep three things:
 
