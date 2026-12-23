@@ -236,8 +236,8 @@ def _collect(events: Iterator[dict]) -> list[TranscriptionSegment]:
     raise APIError("Transcription failed.", status=500, code="server_job_failed")
 
 
-def _timestamp(seconds: float, separator: str) -> str:
-    whole_seconds, milliseconds = divmod(max(0, round(seconds * 1000)), 1000)
+def _timestamp(total_ms: int, separator: str) -> str:
+    whole_seconds, milliseconds = divmod(total_ms, 1000)
     minutes, seconds = divmod(whole_seconds, 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours:02}:{minutes:02}:{seconds:02}{separator}{milliseconds:03}"
@@ -256,9 +256,10 @@ def _render(segments: list[TranscriptionSegment], response_format: str) -> Respo
         if text:
             if vtt:
                 text = escape(text, quote=False)
-            start_seconds = max(0, segment.start)
-            start = _timestamp(start_seconds, separator)
-            end = _timestamp(max(segment.end, start_seconds + 0.001), separator)
+            start_ms = max(0, round(segment.start * 1000))
+            end_ms = max(start_ms + 1, round(segment.end * 1000))
+            start = _timestamp(start_ms, separator)
+            end = _timestamp(end_ms, separator)
             cues.append(f"{len(cues) + 1}\n{start} --> {end}\n{text}\n\n")
     if vtt:
         return PlainTextResponse("WEBVTT\n\n" + "".join(cues), media_type="text/vtt")
