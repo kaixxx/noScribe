@@ -9,10 +9,12 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from noScribe.inference import TranscriptionSegment
 from noScribe.server.api import create_app
 from noScribe.server.config import OpenAITranscriptionConfig, ServerConfig
 from noScribe.server.jobs import JobScheduler, JobState, JobTask
 from noScribe.server.openai_audio import InvalidTranscriptionAudio, decode_transcription_audio
+from noScribe.server.openai_transcription import _render
 
 
 _URL = "/v1/audio/transcriptions"
@@ -53,6 +55,17 @@ def _app(tmp_path, *, processor=None, scheduler=None, **options):
 
 def _post(client, **fields):
     return client.post(_URL, data=fields, files={"file": ("sample.wav", _wav(), "audio/wav")})
+
+
+@pytest.mark.parametrize("response_format, separator", [("srt", ","), ("vtt", ".")])
+def test_short_cue_keeps_one_millisecond_after_rounding(response_format, separator):
+    segments = [
+        TranscriptionSegment(start=0.0015, end=0.002, text="short"),
+        TranscriptionSegment(start=59.999, end=59.999, text="boundary"),
+    ]
+    body = _render(segments, response_format).body.decode()
+    assert f"00:00:00{separator}002 --> 00:00:00{separator}003" in body
+    assert f"00:00:59{separator}999 --> 00:01:00{separator}000" in body
 
 
 def test_default_request_transcribes_without_metadata_and_replaces_cpu_retry_segments(tmp_path):
