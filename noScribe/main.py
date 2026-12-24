@@ -54,7 +54,7 @@ from PIL import Image
 
 from . import audio, exception, transcription, utils
 from .config import load_config
-from .CTkToolTips import CTkToolTip
+from .CTkToolTips import CTkToolTip, option_menu_tooltip_text
 from .inference import (
     DiarizationRequest,
     DiarizationSegment,
@@ -921,9 +921,16 @@ def _update_transcription_model_catalog(app) -> None:
 
 
 def _model_menu_values(app) -> list[str]:
+    local_labels = {
+        model.ref.model_id: label
+        for label, model in app.transcription_model_options.items()
+        if model.ref.backend_id == LOCAL_CRISPASR_BACKEND
+    }
+    standard = [local_labels[name] for name in ("precise", "fast") if name in local_labels]
+    standard.append(local_labels.get(WHISPER_MODEL_ID, WHISPER_LABEL))
     return [
-        *app.transcription_model_options,
-        *([] if WHISPER_LABEL in app.transcription_model_options else [WHISPER_LABEL]),
+        *standard,
+        *(label for label in app.transcription_model_options if label not in standard),
         '--------------------',
         t('label_add_custom_models'),
         t('label_manage_servers'),
@@ -1183,7 +1190,7 @@ class App(ctk.CTk):
         self.option_menu_whisper_model = CustomCTkOptionMenu(self, 
                                                        self.frame_options, 
                                                        width=100,
-                                                       values=list(self.transcription_model_options.keys()),
+                                                       values=_model_menu_values(self),
                                                        dynamic_resizing=False)
         self.option_menu_whisper_model.grid(column=1, row=2, sticky='e', pady=5)
         last_transcription_model = str(_model_ref(get_config('last_transcription_model', 'precise'), self.transcription_models))
@@ -1220,6 +1227,10 @@ class App(ctk.CTk):
         self.option_menu_speaker.grid(column=1, row=5, sticky='e', pady=5)
         self.option_menu_speaker.set(get_config('last_speaker', 'auto'))
 
+        for menu in (self.option_menu_whisper_model, self.option_menu_language,
+                     self.option_menu_pause, self.option_menu_speaker):
+            CTkToolTip(menu, text=partial(option_menu_tooltip_text, menu))
+
         # Speaker names: map the diarization labels (S00, S01, ...) to real
         # names, assigned in order of first appearance in the audio.
         self.label_speaker_names = ctk.CTkLabel(self.frame_options, text=t('label_speaker_names'))
@@ -1227,7 +1238,7 @@ class App(ctk.CTk):
 
         self.entry_speaker_names = ctk.CTkEntry(self.frame_options, width=100)
         self.entry_speaker_names.grid(column=1, row=6, sticky='e', pady=5)
-        CTkToolTip(self.entry_speaker_names, text=t('tooltip_speaker_names'))
+        CTkToolTip(self.entry_speaker_names, text=self._speaker_names_tooltip_text)
         # Wire the dropdown only now that the widgets it toggles exist, and run
         # it once to hide the names field if detection is off.
         self.option_menu_speaker.configure(command=self._on_speaker_detection_changed)
@@ -3091,6 +3102,11 @@ class App(ctk.CTk):
                     row = self.queue_row_widgets[job_key]
                     if hasattr(row['frame'], 'set_progress'):
                         row['frame'].set_progress(progr)
+
+    def _speaker_names_tooltip_text(self):
+        names = self.entry_speaker_names.get().strip()
+        description = t('tooltip_speaker_names')
+        return f'{names}\n\n{description}' if names else description
 
     def _on_speaker_detection_changed(self, value=None):
         """Show the speaker-names field only when speaker detection is active.

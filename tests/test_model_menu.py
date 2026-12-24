@@ -196,6 +196,25 @@ def test_no_precise_model_uses_first_available_or_none(app):
     app.transcription_model_labels.clear()
     assert main._model_selection_label(app, None) is None
 
+
+@pytest.mark.parametrize("whisper_installed", [False, True])
+def test_standard_models_appear_first_in_menu(app, whisper_installed):
+    app.transcription_model_options = {
+        "special": _model("local-faster-whisper", "special"),
+        "fast": _model("local-crispasr", "fast"),
+        "precise (Server)": _model("server", "precise"),
+        "precise": _model("local-crispasr", "precise"),
+    }
+    if whisper_installed:
+        app.transcription_model_options[main.WHISPER_LABEL] = _model(
+            "local-crispasr", main.WHISPER_MODEL_ID
+        )
+    assert main._model_menu_values(app) == [
+        "precise", "fast", main.WHISPER_LABEL, "special", "precise (Server)",
+        "--------------------", "label_add_custom_models", "label_manage_servers",
+    ]
+
+
 def test_language_menu_follows_model(app):
     app.option_menu_language = Menu("Ukrainian", main.languages)
     app.transcription_model_options["fast"] = SimpleNamespace(engine="cohere_v2")

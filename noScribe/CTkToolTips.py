@@ -5,6 +5,15 @@ import customtkinter as ctk
 from customtkinter import ThemeManager
 import sys
 
+
+def option_menu_tooltip_text(menu):
+    """Return the option text if its label is narrower than its requested width."""
+    label = menu._text_label
+    if label.winfo_ismapped() and label.winfo_reqwidth() > label.winfo_width():
+        return menu.get()
+    return ""
+
+
 class CTkToolTip(object):
     """
     Create a tooltip for a given widget. By default, CustomTkinter theme colours are used for the background and text.
@@ -19,7 +28,8 @@ class CTkToolTip(object):
         Class initialisation.
 
         :param widget: The widget object to assign the tooltip to.
-        :param text: The text to be displayed as the tooltip.
+        :param text: The tooltip text, or a callable returning it when shown.
+                     Empty text suppresses the tooltip.
         :param fg_color:  Hex colour code (#RRGGBB), defining the colour of the tooltip. 
         """
         if fg_color is None:
@@ -89,6 +99,10 @@ class CTkToolTip(object):
             self._widget.after_cancel(id)
 
     def show_tooltip(self, event=None):
+        self._id = None
+        text = self.text() if callable(self.text) else self.text
+        if not text:
+            return
         # creates a toplevel window
         self._tw = tk.Toplevel(self._widget)
 
@@ -125,7 +139,7 @@ class CTkToolTip(object):
             fg_color=self.fg_color,
         )
         # Left-justify multi-line tooltip text for better readability
-        self.message_label = ctk.CTkLabel(self.frame, text=self.text, justify='left', anchor='w')
+        self.message_label = ctk.CTkLabel(self.frame, text=text, justify='left', anchor='w')
         self.message_label.pack(
             fill="both",
             padx=self.padding[0] + self.border_width,
